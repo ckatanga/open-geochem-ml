@@ -136,6 +136,25 @@ def test_qc_samples_are_judged_and_kept_out_of_features(store, tmp_path) -> None
     assert any("failed QA/QC" in w for w in out.warnings)
 
 
+def test_crm_beyond_two_sd_passes_with_a_warning(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("STD", sample_type="crm", crm_id="C1", latitude=None, longitude=None)])
+    store.upsert_certificates([CRMCertificate(crm_id="C1", element="Cu", certified_ppm=780, sd_ppm=25)])
+    store.upsert_assays([assay("S1", "400"), assay("STD", "835")])  # z = 2.2
+    res = store.run_qaqc().iloc[0]
+    assert res["pass_flag"] and res["warn_flag"]
+    _, out = export(store, tmp_path)
+    assert any("beyond 2 SD" in w for w in out.warnings)
+    assert out.audit["qaqc"]["crm_beyond_2sd"] == 1
+
+
+def test_duplicate_pairs_come_from_the_store(store) -> None:
+    qc_setup(store)
+    pairs = store.duplicate_pairs()
+    assert pairs[["sample_id", "parent_sample_id", "original_ppm", "duplicate_ppm"]].values.tolist() == [
+        ["DUP", "S1", 400.0, 410.0]
+    ]
+
+
 def test_contaminated_blank_without_any_known_limit(store, tmp_path) -> None:
     store.upsert_samples([sample("S1"), sample("BLK", sample_type="blank", latitude=None, longitude=None)])
     store.upsert_assays([assay("S1", "400"), assay("BLK", "500")])

@@ -17,6 +17,7 @@ def evaluate(
     """
     Build QA/QC results from assays on CRM, blank and duplicate samples. Assays need value_ppm.
     Blanks use the loaded limit, or a multiple of the lowest '<' value seen for that method.
+    Duplicates use that same detection limit, when there is one, to relax the limit near it.
     Results that cannot be judged keep pass_flag None, so gaps stay visible.
     """
     info = samples.set_index("sample_id")
@@ -49,6 +50,7 @@ def evaluate(
                 # A censored result only fails if its limit already rules the certified value out.
                 wrong = cert.certified_ppm > a.value_ppm if a.qualifier == "<" else cert.certified_ppm < a.value_ppm
                 result.z_score, result.pass_flag = None, False if wrong else None
+                result.warn_flag = None
         elif sample_type == SampleType.BLANK.value:
             dl = limits.get((a.method_code, a.element))
             cap = ceilings.get((a.element, a.method_code)) or ceilings.get((a.element, ""))
@@ -63,7 +65,8 @@ def evaluate(
                 continue
             parent = originals.loc[key]
             result = QAQCBatch(
-                qaqc_type=DUPLICATE_KIND[sample_type], expected_val=parent["value_ppm"], **common
+                qaqc_type=DUPLICATE_KIND[sample_type], expected_val=parent["value_ppm"],
+                lower_dl=limits.get((a.method_code, a.element)), **common,
             )
             if a.qualifier != "=" or parent["qualifier"] != "=":
                 same = a.qualifier == parent["qualifier"] and a.value_ppm == parent["value_ppm"]

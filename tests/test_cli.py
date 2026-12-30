@@ -40,6 +40,15 @@ def test_demo_runs_end_to_end_and_recovers_true_grades(tmp_path: Path) -> None:
     assert "SYN-OG" in run(app, ["trace", truth.idxmax(), "--element", "Cu", "--db", str(db)]).output
 
 
+def test_precision_reports_small_duplicate_sets_without_judging(tmp_path: Path) -> None:
+    db = tmp_path / "d.duckdb"
+    load(db)
+    res = run(app, ["precision", "--db", str(db), "--element", "Cu"])
+    assert res.exit_code == 0, res.output
+    assert "2 pairs" in res.output and "0 failed" in res.output
+    assert run(app, ["precision", "--db", str(db), "--edges", "a,b"]).exit_code == 1
+
+
 @pytest.mark.parametrize("extra", [[], ["--batch-id", "B"], ["--method", "M"]])
 def test_assays_need_batch_and_method(tmp_path: Path, extra: list[str]) -> None:
     res = run(app, ["ingest", "--db", str(tmp_path / "x.duckdb"), "--assays", str(DATA / "JOB1_four_acid.csv"), *extra])

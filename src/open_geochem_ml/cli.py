@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from open_geochem_ml import precision as grade_precision
 from open_geochem_ml.compositional import centered_log_ratio, impute_censored
 from open_geochem_ml.duckdb_store import GeochemStore, UpsertResult
 from open_geochem_ml.generic_csv import parse_lab_csv
@@ -129,15 +130,65 @@ def qaqc(db: Path = DB_OPTION) -> None:
         _warn("No QA/QC results. Load samples with type crm, blank, duplicate or pulp_duplicate.")
         return
     table = Table("Batch", "Element", "Method", "Type", "Sample", "Expected", "Measured", "z", "Result")
-    ordered = res.assign(k=res["pass_flag"].map({False: 0, True: 2}).fillna(1)).sort_values("k", kind="stable")
+    warned = res["warn_flag"].eq(True)
+    rank = res["pass_flag"].map({False: 0, True: 3}).fillna(1) - warned.astype(int)
+    ordered = res.assign(k=rank).sort_values("k", kind="stable")
     for r in ordered.head(40).itertuples():
-        flag = "not judged" if pd.isna(r.pass_flag) else ("pass" if r.pass_flag else "[red]FAIL[/red]")
+        if pd.isna(r.pass_flag):
+            flag = "not judged"
+        elif not r.pass_flag:
+            flag = "[red]FAIL[/red]"
+        else:
+            beyond = not pd.isna(r.warn_flag) and bool(r.warn_flag)
+            flag = "[yellow]pass, beyond 2 SD[/yellow]" if beyond else "pass"
         z = "" if pd.isna(r.z_score) else f"{r.z_score:.1f}"
         table.add_row(r.batch_id, r.element, r.method_code or "", r.qaqc_type, r.sample_id or "",
                       f"{r.expected_val:g}", f"{r.measured_val:g}", z, flag)
     console.print(table)
     failed = int(res["pass_flag"].eq(False).sum())
-    console.print(f"{len(res)} checks, {failed} failed.")
+    console.print(f"{len(res)} checks, {failed} failed, {int(warned.sum())} CRM result(s) beyond 2 SD.")
+    if failed:
+        raise typer.Exit(code=2)
+
+
+@app.command()
+def precision(
+    db: Path = DB_OPTION,
+    element: Optional[str] = typer.Option(None, "--element", help="Limit to one element."),
+    edges: Optional[str] = typer.Option(None, "--edges", help="Grade bin edges in ppm, e.g. '100,1000,10000'."),
+    bins: int = typer.Option(4, "--bins", help="Equal-count grade bins, when --edges is not given."),
+) -> None:
+    """Grade-dependent duplicate precision: HARD by grade bin and a Thompson-Howarth fit."""
+    with _open(db) as store:
+        pairs = store.duplicate_pairs()
+    if element:
+        pairs = pairs[pairs["element"] == element]
+    if pairs.empty:
+        _warn("No uncensored duplicate pairs. Load samples of type duplicate or pulp_duplicate.")
+        return
+    try:
+        cuts = [float(e) for e in edges.split(",")] if edges else None
+    except ValueError as exc:
+        raise _fail(f"--edges must be numbers separated by commas: {edges}") from exc
+
+    binned = grade_precision.hard_by_grade(pairs, edges=cuts, n_bins=bins)
+    table = Table("Element", "Method", "Type", "Grade bin (ppm)", "Pairs", "Median HARD", "90th pct", "Limit", "Within", "Result")
+    for r in binned.itertuples():
+        flag = "too few pairs" if pd.isna(r.pass_flag) else ("pass" if r.pass_flag else "[red]FAIL[/red]")
+        table.add_row(r.element, r.method_code, r.qaqc_type, f"{r.min_ppm:g} to {r.max_ppm:g}", str(r.n_pairs),
+                      f"{r.median_hard:.1%}", f"{r.p90_hard:.1%}", f"{r.hard_limit:.0%}", f"{r.share_within:.0%}", flag)
+    console.print(table)
+
+    fits = grade_precision.thompson_howarth(pairs)
+    table = Table("Element", "Method", "Type", "Pairs", "s0 (ppm)", "k", "Precision at high grade", "Note")
+    for r in fits.itertuples():
+        fitted = not pd.isna(r.k)
+        table.add_row(r.element, r.method_code, r.qaqc_type, str(r.n_pairs),
+                      f"{r.s0_ppm:.3g}" if fitted else "", f"{r.k:.3f}" if fitted else "",
+                      f"{r.high_grade_precision:.0%}" if fitted else "", r.note)
+    console.print("Thompson-Howarth fit, sd = s0 + k x grade", table)
+    failed = int(binned["pass_flag"].eq(False).sum())
+    console.print(f"{len(pairs)} pairs, {len(binned)} grade bins, {failed} failed.")
     if failed:
         raise typer.Exit(code=2)
 
