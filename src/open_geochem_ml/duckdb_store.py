@@ -253,7 +253,7 @@ class GeochemStore:
         if unchecked:
             warnings.append(f"{len(unchecked)} batch(es) have no usable QA/QC result: {unchecked[:5]}")
 
-        drifting = qaqc[qaqc["warn_flag"].eq(True)]
+        drifting = qaqc[qaqc["warn_flag"].eq(True).fillna(False).astype(bool)]
         if len(drifting):
             names = sorted({f"{b}/{e}" for b, e in zip(drifting["batch_id"], drifting["element"])})
             warnings.append(f"{len(drifting)} CRM result(s) passed but lie beyond 2 SD: {names[:6]}")

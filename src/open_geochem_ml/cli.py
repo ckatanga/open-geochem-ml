@@ -130,7 +130,7 @@ def qaqc(db: Path = DB_OPTION) -> None:
         _warn("No QA/QC results. Load samples with type crm, blank, duplicate or pulp_duplicate.")
         return
     table = Table("Batch", "Element", "Method", "Type", "Sample", "Expected", "Measured", "z", "Result")
-    warned = res["warn_flag"].eq(True)
+    warned = res["warn_flag"].eq(True).fillna(False).astype(bool)
     rank = res["pass_flag"].map({False: 0, True: 3}).fillna(1) - warned.astype(int)
     ordered = res.assign(k=rank).sort_values("k", kind="stable")
     for r in ordered.head(40).itertuples():
