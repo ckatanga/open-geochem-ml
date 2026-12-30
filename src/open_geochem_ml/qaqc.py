@@ -14,8 +14,12 @@ class QAQCType(str, Enum):
 
 # Default limits. They are starting points: set limits that suit the element, grade and lab.
 MAX_CRM_Z = 3.0
+CRM_WARNING_Z = 2.0  # a CRM beyond 2 SD still passes, but is flagged so drift shows early
 BLANK_DL_MULTIPLE = 5.0
 MAX_RELATIVE_DIFFERENCE = {QAQCType.FIELD_DUPLICATE: 0.30, QAQCType.PULP_DUPLICATE: 0.10}
+# Near the detection limit a lab cannot tell 2 ppm from 4 ppm, so a flat relative limit fails
+# good pairs there. Duplicates may also differ by this many detection limits, when one is known.
+DUPLICATE_DL_ALLOWANCE = 2.0
 
 
 class CRMCertificate(BaseModel):
@@ -48,7 +52,9 @@ class QAQCBatch(BaseModel):
     expected_val: float = Field(..., ge=0.0, description="Certified or original value. 0 for blanks.")
     expected_sd: Optional[float] = Field(None, gt=0.0, description="Certified standard deviation.")
     measured_val: float = Field(..., ge=0.0, description="Lab-reported value.")
-    lower_dl: Optional[float] = Field(None, gt=0.0, description="Detection limit, used for blanks.")
+    lower_dl: Optional[float] = Field(
+        None, gt=0.0, description="Detection limit, used for blanks and to relax duplicates near it."
+    )
     tolerance: Optional[float] = Field(
         None,
         gt=0.0,
@@ -58,6 +64,9 @@ class QAQCBatch(BaseModel):
 
     z_score: Optional[float] = Field(None, description="(measured - expected) / expected_sd")
     pass_flag: Optional[bool] = Field(None, description="None means the result could not be judged.")
+    warn_flag: Optional[bool] = Field(
+        None, description="CRMs only: True when the result passed but lies beyond 2 SD."
+    )
     analyzed_date: Optional[date] = None
 
     @model_validator(mode="after")
@@ -72,6 +81,7 @@ class QAQCBatch(BaseModel):
         if self.qaqc_type == QAQCType.CRM:
             if self.z_score is not None:
                 self.pass_flag = abs(self.z_score) <= (self.tolerance or MAX_CRM_Z)
+                self.warn_flag = self.pass_flag and abs(self.z_score) > CRM_WARNING_Z
         elif self.qaqc_type == QAQCType.BLANK:
             limit = self.tolerance
             if limit is None and self.lower_dl is not None:
@@ -79,7 +89,19 @@ class QAQCBatch(BaseModel):
             if limit is not None:
                 self.pass_flag = self.measured_val <= limit
         else:
-            mean = (self.measured_val + self.expected_val) / 2
-            gap = abs(self.measured_val - self.expected_val) / mean if mean else 0.0
-            self.pass_flag = gap <= (self.tolerance or MAX_RELATIVE_DIFFERENCE[self.qaqc_type])
+            self.pass_flag = abs(self.measured_val - self.expected_val) <= self.duplicate_allowance()
         return self
+
+    def duplicate_allowance(self) -> float:
+        """
+        Largest acceptable gap between a duplicate and its original, in ppm.
+
+        The relative limit applies to the pair's mean grade. With a known detection limit, a
+        fixed allowance of DUPLICATE_DL_ALLOWANCE detection limits is added, so the limit
+        loosens near detection and tends to the relative limit at higher grades. This follows
+        the linear error model of Thompson and Howarth: sd = s0 + k * grade.
+        """
+        relative = self.tolerance or MAX_RELATIVE_DIFFERENCE[self.qaqc_type]
+        mean = (self.measured_val + self.expected_val) / 2
+        floor = DUPLICATE_DL_ALLOWANCE * self.lower_dl if self.lower_dl else 0.0
+        return relative * mean + floor

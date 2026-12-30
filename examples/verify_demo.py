@@ -7,15 +7,14 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-from geochem_generic_csv import parse_lab_csv
-from geochem_checks import evaluate
-from geochem_resolve import resolve, to_ppm
-from geochem_methods import AnalyticalMethod
-from geochem_qaqc import BlankLimit, CRMCertificate
-from geochem_sample_metadata import Sample
+from open_geochem_ml.checks import evaluate
+from open_geochem_ml.generic_csv import parse_lab_csv
+from open_geochem_ml.methods import AnalyticalMethod
+from open_geochem_ml.qaqc import BlankLimit, CRMCertificate
+from open_geochem_ml.resolve import resolve, to_ppm
+from open_geochem_ml.sample_metadata import Sample
 
-ROOT = Path(__file__).resolve().parent
-DATA = ROOT
+DATA = Path(__file__).resolve().parent / "synthetic"
 
 
 def metadata(name: str, schema: type[BaseModel]) -> pd.DataFrame:
@@ -76,7 +75,7 @@ def main() -> None:
     print(f"Reference mean {comparison.true_ppm.mean() / 10000:.2f}% Cu")
     print(comparison.method_code.value_counts().to_dict())
     cols = ["true_ppm", "capped_ppm", "value_ppm", "method_code", "batch_id", "reason"]
-    snapshot = ROOT / "copper-benchmark.csv"
+    snapshot = DATA / "copper-benchmark.csv"
     generated = comparison[cols].to_csv(float_format="%.2f", lineterminator="\n")
     if generated != snapshot.read_text(encoding="utf-8"):
         raise ValueError("Resolved results differ from copper-benchmark.csv")

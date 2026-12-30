@@ -9,12 +9,13 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-from geochem_checks import evaluate
-from geochem_resolve import resolve, to_ppm
-from geochem_assay_long import AssayRaw
-from geochem_methods import AnalyticalMethod
-from geochem_qaqc import BlankLimit, CRMCertificate, QAQCBatch
-from geochem_sample_metadata import QC_SAMPLE_TYPES, Sample
+from open_geochem_ml import precision
+from open_geochem_ml.assay_long import AssayRaw
+from open_geochem_ml.checks import evaluate
+from open_geochem_ml.methods import AnalyticalMethod
+from open_geochem_ml.qaqc import BlankLimit, CRMCertificate, QAQCBatch
+from open_geochem_ml.resolve import resolve, to_ppm
+from open_geochem_ml.sample_metadata import QC_SAMPLE_TYPES, Sample
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}
@@ -62,7 +63,8 @@ SCHEMA_SQL = """
         batch_id VARCHAR NOT NULL, lab_job_id VARCHAR NOT NULL, qaqc_type VARCHAR NOT NULL,
         element VARCHAR NOT NULL, method_code VARCHAR, sample_id VARCHAR, crm_id VARCHAR,
         expected_val DOUBLE NOT NULL, expected_sd DOUBLE, measured_val DOUBLE NOT NULL,
-        lower_dl DOUBLE, tolerance DOUBLE, z_score DOUBLE, pass_flag BOOLEAN, analyzed_date DATE
+        lower_dl DOUBLE, tolerance DOUBLE, z_score DOUBLE, pass_flag BOOLEAN, warn_flag BOOLEAN,
+        analyzed_date DATE
     );
 """
 
@@ -111,6 +113,8 @@ class GeochemStore:
                 "Load the original lab files into a new database."
             )
         self.con.execute(SCHEMA_SQL)
+        # QA/QC results are rebuilt on every run, so older databases only need the new column.
+        self.con.execute("ALTER TABLE qaqc_results ADD COLUMN IF NOT EXISTS warn_flag BOOLEAN")
         if row[0] is None:
             self.con.execute("INSERT INTO schema_info VALUES (?)", [SCHEMA_VERSION])
         elif row[0] != SCHEMA_VERSION:
@@ -180,6 +184,13 @@ class GeochemStore:
         self.add_qaqc(results)
         return self.con.execute("SELECT * FROM qaqc_results ORDER BY batch_id, element").df()
 
+    def duplicate_pairs(self) -> pd.DataFrame:
+        """Every uncensored duplicate with its parent, for grade-dependent precision."""
+        return precision.duplicate_pairs(
+            to_ppm(self.con.execute("SELECT * FROM assays_raw").df()),
+            self.con.execute("SELECT * FROM samples").df().astype(object),
+        )
+
     def add_qaqc(self, results: Iterable[QAQCBatch]) -> int:
         frame = self._frame("qaqc_results", results)
         if len(frame):
@@ -242,6 +253,11 @@ class GeochemStore:
         if unchecked:
             warnings.append(f"{len(unchecked)} batch(es) have no usable QA/QC result: {unchecked[:5]}")
 
+        drifting = qaqc[qaqc["warn_flag"].eq(True).fillna(False).astype(bool)]
+        if len(drifting):
+            names = sorted({f"{b}/{e}" for b, e in zip(drifting["batch_id"], drifting["element"])})
+            warnings.append(f"{len(drifting)} CRM result(s) passed but lie beyond 2 SD: {names[:6]}")
+
         loose = qaqc[qaqc["pass_flag"].isna() & (qaqc["qaqc_type"] == "blank") & (qaqc["measured_val"] > 0)]
         if len(loose):
             names = sorted({f"{b}/{e}" for b, e in zip(loose["batch_id"], loose["element"])})
@@ -299,6 +315,7 @@ class GeochemStore:
                 "passed": int(qaqc["pass_flag"].eq(True).sum()),
                 "failed": int(qaqc["pass_flag"].eq(False).sum()),
                 "not_judged": int(qaqc["pass_flag"].isna().sum()),
+                "crm_beyond_2sd": int(qaqc["warn_flag"].eq(True).sum()),
             },
             "coverage": {e: int(n) for e, n in decisions["element"].value_counts().sort_index().items()},
             "methods_used": {

@@ -1,6 +1,6 @@
 import re
 
-from geochem_assay_long import ConcentrationUnit
+from open_geochem_ml.assay_long import ConcentrationUnit
 
 # Conversion multipliers to parts per million (ppm)
 TO_PPM_FACTORS: dict[ConcentrationUnit, float] = {

@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from geochem_units import TO_PPM_FACTORS
+from open_geochem_ml.units import TO_PPM_FACTORS
 
 DECISION_COLUMNS = [
     "sample_id", "element", "value_ppm", "qualifier", "dl_ppm", "method_code", "batch_id",

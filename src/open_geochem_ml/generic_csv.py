@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from geochem_assay_long import AssayQualifier, AssayRaw, ConcentrationUnit
-from geochem_units import convert_to_ppm, parse_header
+from open_geochem_ml.assay_long import AssayQualifier, AssayRaw, ConcentrationUnit
+from open_geochem_ml.units import convert_to_ppm, parse_header
 
 # Optional qualifier (< or >), then a number. '.005' is accepted.
 VALUE_PATTERN = re.compile(r"^\s*([<>]?)\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$")

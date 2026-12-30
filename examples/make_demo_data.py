@@ -8,12 +8,12 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
+DATA = Path(__file__).resolve().parent / "synthetic"
 SEED = 7
 
 
 def write(name: str, header: list[str], rows: list[list]) -> None:
-    with (HERE / name).open("w", newline="", encoding="utf-8") as f:
+    with (DATA / name).open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(header)
         writer.writerows(rows)
@@ -28,7 +28,7 @@ def shown(value: float, low: float, high: float, digits: int) -> str:
 
 
 def main() -> None:
-    HERE.mkdir(exist_ok=True)
+    DATA.mkdir(exist_ok=True)
     rng = np.random.default_rng(SEED)
     samples, truth, rows = [], [], {"JOB1": [], "JOB2": []}
     aqua, ore = [], []
