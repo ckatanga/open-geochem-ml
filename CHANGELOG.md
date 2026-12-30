@@ -2,10 +2,10 @@
 
 ## 0.3.1
 
-- Bounds-aware blank checks: indeterminate limits no longer pass by default; censored duplicates are not judged. Detection limits are scoped to batch, method and element.
-- Incompatible assay bounds and repeat conflicts are flagged and excluded from features by default, with decision evidence retained.
+- Bounds-aware blank checks: indeterminate limits no longer pass by default; censored duplicates are not judged. A `<` blank passes only against a loaded blank limit. Detection limits come from the same batch, method and element, falling back to other batches of that method.
+- Incompatible assay bounds and repeat conflicts are flagged and excluded from features by default, with decision evidence retained. Values within 10% of a bound are treated as analytical noise, and a `<` from a partial digest no longer contradicts a near-total result.
 - Prevent cross-project metadata overwrite by rejecting sample ID collisions; IDs must be globally unique.
-- Exclude failed QC by default; report missing/inconclusive coverage per batch, method and element. Add require-pass mode and an explicitly diagnostic benchmark export.
+- Exclude assays with a failed standard or blank by default. Failed duplicates are reported and only excluded by `require-pass`. Warn when exclusions move the mean or median grade by more than 10%; report missing/inconclusive coverage per batch, method and element. Add require-pass mode and an explicitly diagnostic benchmark export.
 
 ## 0.3.0
 

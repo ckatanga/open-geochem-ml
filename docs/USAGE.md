@@ -25,7 +25,7 @@ Sample IDs are globally unique within a database. Prefix sample IDs with the pro
 1. Uncensored repeats from the same method are averaged.
 2. The method with the lowest `rank_priority` wins.
 3. If that result is over-range (`>10000`) or below detection (`<5`), a lower-ranked method takes over when it measured a consistent value.
-4. Incompatible lower and upper bounds, or measured values that contradict a reported bound, are flagged as `CONFLICT`. Conflicting values are excluded from features by default; the decisions file preserves them for review. Only for diagnosis, use `--conflicts warn` to retain them. Different digestion methods may not be comparable: a flag calls for geological review, not a conclusion that either certificate is wrong.
+4. Incompatible lower and upper bounds, or measured values that contradict a reported bound, are flagged as `CONFLICT`. Values within 10% of a bound, the pulp duplicate limit, count as noise. A `<` from a partial digest (`is_near_total` false) is set aside when a near-total method returned a measured or over-range value, because partial digests normally read lower. Conflicting values are excluded from features by default; the decisions file preserves them for review. Only for diagnosis, use `--conflicts warn` to retain them. Different digestion methods may not be comparable: a flag calls for geological review, not a conclusion that either certificate is wrong.
 5. If competing methods have no distinct rank, the export stops.
 
 ## What the export writes
@@ -45,11 +45,11 @@ Rows are sorted along a Hilbert curve with a bounding-box column, so readers can
 | Check | Default limit |
 |---|---|
 | Reference material | Within 3 certified standard deviations. Beyond 2 SD it passes with a warning |
-| Blank | The value in `blank_limits.csv`, or 5 times the lowest detection limit seen for the same batch, method and element |
+| Blank | The value in `blank_limits.csv`, or 5 times the observed detection limit. A `<` blank needs a loaded limit |
 | Field duplicate | 30% relative difference, plus 2 detection limits when one is known |
 | Pulp duplicate | 10% relative difference, plus 2 detection limits when one is known |
 
-The observed detection limit is the lowest `<` value for the same batch, method and element. A censored blank can pass only when its upper bound is at or below the accepted threshold. An overlapping bound is inconclusive; an over-range blank fails only when its lower bound already rules out compliance. Identical censored duplicate results do not establish precision. When no detection limit is known, duplicates use the relative limit alone.
+The observed detection limit is the lowest `<` value for the same batch, method and element, or for any batch of that method when the batch has none. A censored blank can pass only when its upper bound is at or below a limit in `blank_limits.csv`; its own detection limit proves nothing. An overlapping bound is inconclusive; an over-range blank fails only when its lower bound already rules out compliance. Identical censored duplicate results do not establish precision. When no detection limit is known, duplicates use the relative limit alone.
 
 ### Precision by grade
 
@@ -62,7 +62,7 @@ The observed detection limit is the lowest `<` value for the same batch, method 
 
 The command exits with code 2 if a judged bin fails. The 2 SD rule flags single results; it does not yet apply rules on consecutive standards, because analysis order is not recorded.
 
-These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table. Assays from a failed batch, method and element are excluded by default. Unverified or inconclusive controls are reported separately at the batch/element/method level. For stricter analysis use `--failed-qaqc require-pass` to exclude those too. This requires at least one passing control, not a complete project-approved control program; obtain a geologist’s sign-off. For diagnostic review only, `--failed-qaqc warn` retains failed assays. The audit records how many assays were excluded.
+These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table. Assays are excluded by default when a standard or blank fails for that batch, method and element. A failed duplicate is reported but does not remove the batch, because it can reflect uneven mineralization rather than the laboratory. Excluding a batch can bias the remaining grades, for example when its ore-grade re-assays survive from another job: the export warns when the mean or median moves by more than 10%, and `grade_shift` in the audit gives the figures. Unverified or inconclusive controls are reported separately at the batch/element/method level. For stricter analysis use `--failed-qaqc require-pass` to exclude those and failed duplicates too. This requires at least one passing control, not a complete project-approved control program; obtain a geologist’s sign-off. For diagnostic review only, `--failed-qaqc warn` retains failed assays. The audit records how many assays were excluded.
 
 ## Transforms
 

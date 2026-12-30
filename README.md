@@ -50,7 +50,7 @@ python -m pytest -q
 
 The [benchmark check](examples/verify_demo.py) parses 1,127 assay records, runs 20 control checks and compares the chosen grades with the saved benchmark. It needs only NumPy, pandas and Pydantic 2, so it also runs before the full install with `PYTHONPATH=src python examples/verify_demo.py`.
 
-**One failed control is intentional.** The synthetic blank `JOB2_BLK` contains 240 ppm copper against a 10 ppm limit. The QA/QC command exits with code 2. The demo expects this and exports the safer default feature table, excluding failed batch/method/element combinations. Copper coverage falls from 240 to 135 intervals. A separately named diagnostic file retains failed assays using `--failed-qaqc warn` only to reproduce the benchmark above. Use `--failed-qaqc require-pass` for stronger screening of unverified or inconclusive controls.
+**One failed control is intentional.** The synthetic blank `JOB2_BLK` contains 240 ppm copper against a 10 ppm limit. The QA/QC command exits with code 2. The demo expects this and exports the safer default feature table, excluding failed batch/method/element combinations. Copper coverage falls from 240 to 135 intervals and mean copper rises from 2,842 to 4,810 ppm, because ore-grade re-assays from another job survive. The export warns about this: do not train on that table as if it represented the whole area. A separately named diagnostic file retains failed assays using `--failed-qaqc warn` only to reproduce the benchmark above. Use `--failed-qaqc require-pass` for stronger screening of unverified or inconclusive controls.
 
 ## Inspect the output
 

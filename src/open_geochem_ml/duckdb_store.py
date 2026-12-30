@@ -13,12 +13,16 @@ from open_geochem_ml import precision
 from open_geochem_ml.assay_long import AssayRaw
 from open_geochem_ml.checks import evaluate
 from open_geochem_ml.methods import AnalyticalMethod
-from open_geochem_ml.qaqc import BlankLimit, CRMCertificate, QAQCBatch
+from open_geochem_ml.qaqc import BlankLimit, CRMCertificate, QAQCBatch, QAQCType
 from open_geochem_ml.resolve import resolve, to_ppm
 from open_geochem_ml.sample_metadata import QC_SAMPLE_TYPES, Sample
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}
+# A failed standard or blank points at the laboratory batch. A failed duplicate may only reflect
+# uneven mineralization in the ground, so it is reported without discarding the batch.
+BATCH_CONTROLS = {QAQCType.CRM.value, QAQCType.BLANK.value}
+GRADE_SHIFT_WARNING = 0.10  # relative change in mean or median grade caused by exclusions
 GRID_DEGREES = 0.01  # about 1.1 km, used to group surface samples for validation
 
 # table -> (model, primary key columns)
@@ -251,7 +255,9 @@ class GeochemStore:
         assays = assays[assays["sample_id"].isin(samples["sample_id"])]
 
         failed = qaqc[qaqc["pass_flag"].eq(False)]
-        hit = set(zip(failed["batch_id"], failed["element"], failed["method_code"]))
+        blocking = failed["qaqc_type"].isin(BATCH_CONTROLS)
+        batch_failures = failed[blocking]
+        hit = set(zip(batch_failures["batch_id"], batch_failures["element"], batch_failures["method_code"]))
         bad = pd.Series(
             [k in hit for k in zip(assays["batch_id"], assays["element"], assays["method_code"])],
             index=assays.index, dtype=bool,
@@ -270,9 +276,16 @@ class GeochemStore:
         if uncertain:
             pairs = sorted(f"{b}/{e}/{m}" for b, e, m in uncertain)
             warnings.append(f"{len(uncertain)} batch/element/method combination(s) have no usable QA/QC pass or an inconclusive control: {pairs[:5]}")
+        poor = failed[~blocking]
+        imprecise = set(keys) & set(zip(poor["batch_id"], poor["element"], poor["method_code"]))
+        if imprecise:
+            verb = "were left out" if failed_qaqc == "require-pass" else "were kept"
+            pairs = sorted(f"{b}/{e}/{m}" for b, e, m in imprecise)
+            warnings.append(f"Duplicates failed in {len(imprecise)} batch/element/method combination(s), whose assays {verb}. Review sampling precision: {pairs[:5]}")
         rejected = bad if failed_qaqc != "warn" else pd.Series(False, index=assays.index)
         if failed_qaqc == "require-pass":
-            rejected = rejected | pd.Series([k in uncertain for k in keys], index=assays.index, dtype=bool)
+            rejected = rejected | pd.Series([k in uncertain or k in imprecise for k in keys], index=assays.index, dtype=bool)
+        candidates = assays
         assays = assays[~rejected]
 
         drifting = qaqc[qaqc["warn_flag"].eq(True).fillna(False).astype(bool)]
@@ -306,6 +319,18 @@ class GeochemStore:
             path = out.with_suffix(".conflicts.csv")
             audit_decisions.to_csv(path, index=False)
             raise ValueError(f"Nothing to export after excluding contradictory values; inspect {path.name}. Existing feature files were not changed.")
+        shift = {}
+        if rejected.any() or conflict_mask.any():
+            before = resolve(candidates, methods, allow_unranked=True)
+            if exclude_below_dl:
+                before = before[before["qualifier"] != "<"]
+            shift = self._grade_shift(before, decisions)
+        moved = [
+            f"{e} mean {s['mean_before']:.4g} to {s['mean_after']:.4g} ppm, median {s['median_before']:.4g} to {s['median_after']:.4g} ppm"
+            for e, s in shift.items() if s["warn"]
+        ]
+        if moved:
+            warnings.append(f"Exclusions changed the grade distribution, so the remaining samples may not represent the area: {'; '.join(moved)}")
         over = decisions[decisions["qualifier"] == ">"]
         if len(over):
             warnings.append(
@@ -348,6 +373,8 @@ class GeochemStore:
             "assays_excluded_by_qaqc": int(rejected.sum()),
             "unverified_qaqc_combinations": sorted(f"{b}/{e}/{m}" for b, e, m in uncertain),
             "conflicting_values": int(conflict_mask.sum()),
+            "failed_duplicate_combinations": sorted(f"{b}/{e}/{m}" for b, e, m in imprecise),
+            "grade_shift": shift,
             "qaqc": {
                 "passed": int(qaqc["pass_flag"].eq(True).sum()),
                 "failed": int(qaqc["pass_flag"].eq(False).sum()),
@@ -364,6 +391,25 @@ class GeochemStore:
         audit_path = out.with_suffix(".audit.json")
         audit_path.write_text(json.dumps(audit, indent=2), encoding="utf-8")
         return ExportResult(out, decisions_path, audit_path, audit, warnings)
+
+    @staticmethod
+    def _grade_shift(before: pd.DataFrame, after: pd.DataFrame) -> dict[str, dict]:
+        """Mean and median grade per element with and without the excluded values."""
+        out = {}
+        kept = {e: g["value_ppm"] for e, g in after.groupby("element")}
+        for element, group in before.groupby("element"):
+            if element not in kept:
+                continue  # coverage already shows that nothing is left
+            row = {}
+            for stat in ("mean", "median"):
+                row[f"{stat}_before"] = float(group["value_ppm"].agg(stat))
+                row[f"{stat}_after"] = float(kept[element].agg(stat))
+            row["warn"] = any(
+                abs(row[f"{s}_after"] - row[f"{s}_before"]) > GRADE_SHIFT_WARNING * row[f"{s}_before"]
+                for s in ("mean", "median")
+            )
+            out[element] = row
+        return out
 
     @staticmethod
     def _widen(decisions: pd.DataFrame) -> pd.DataFrame:

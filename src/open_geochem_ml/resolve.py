@@ -3,12 +3,27 @@
 import numpy as np
 import pandas as pd
 
+from open_geochem_ml.qaqc import MAX_RELATIVE_DIFFERENCE, QAQCType
 from open_geochem_ml.units import TO_PPM_FACTORS
+
+# Two analyses of one pulp rarely agree exactly, so a value this close to a bound does not
+# contradict it. This is the same relative limit used to judge pulp duplicates.
+BOUND_TOLERANCE = MAX_RELATIVE_DIFFERENCE[QAQCType.PULP_DUPLICATE]
 
 DECISION_COLUMNS = [
     "sample_id", "element", "value_ppm", "qualifier", "dl_ppm", "method_code", "batch_id",
     "raw_value", "raw_unit", "n_results", "reason",
 ]
+
+
+def _below(value, lower):
+    """True where a value is too low to be explained by noise around a '>' bound."""
+    return value < lower * (1 - BOUND_TOLERANCE)
+
+
+def _above(value, upper):
+    """True where a value is too high to be explained by noise around a '<' bound."""
+    return value > upper * (1 + BOUND_TOLERANCE)
 
 
 def to_ppm(assays: pd.DataFrame) -> pd.DataFrame:
@@ -40,8 +55,8 @@ def merge_repeats(assays: pd.DataFrame) -> pd.DataFrame:
     )
     lower = out["value_ppm"].where(out["qualifier"] == ">").groupby(group).transform("max")
     upper = out["value_ppm"].where(out["qualifier"] == "<").groupby(group).transform("min")
-    bad_bounds = lower.notna() & upper.notna() & (lower >= upper)
-    bad_exact = exact & ((out["value_ppm"] <= lower) | (out["value_ppm"] >= upper))
+    bad_bounds = _above(lower * (1 - BOUND_TOLERANCE), upper)
+    bad_exact = exact & (_below(out["value_ppm"], lower) | _above(out["value_ppm"], upper))
     bad_exact = bad_exact.groupby(group).transform("any")
     conflict = bad_bounds | bad_exact
     out.loc[conflict, "reason"] = "CONFLICT: repeated measurements disagree with assay bounds"
@@ -68,7 +83,7 @@ def _pick(group: pd.DataFrame) -> tuple[int, str]:
 
     qualifiers, values = group["qualifier"].to_numpy(), group["value_ppm"].to_numpy()
     above = q == ">"
-    fits = (qualifiers == "=") & ((values > limit) if above else (values < limit))
+    fits = (qualifiers == "=") & (~_below(values, limit) if above else ~_above(values, limit))
     if fits.any():
         word = "over-range" if above else "below detection"
         return int(np.argmax(fits)), f"{first['method_code']} was {word}; used a method that measured it"
@@ -91,16 +106,25 @@ def resolve(assays: pd.DataFrame, methods: pd.DataFrame, allow_unranked: bool = 
         return pd.DataFrame(columns=DECISION_COLUMNS)
     normalized = to_ppm(assays)
     keys = ["sample_id", "element"]
+    # A partial digest can read "<5" on a sample that truly holds 6 ppm, so its '<' result is no
+    # upper limit on the total. Set it aside when a near-total method measured the sample.
+    near_total = normalized["method_code"].map(methods.set_index("method_code")["is_near_total"])
+    informative = near_total.eq(True) & (normalized["qualifier"] != "<")
+    has_total = informative.groupby([normalized[k] for k in keys]).transform("any")
+    weak = near_total.eq(False) & (normalized["qualifier"] == "<") & has_total
+    weak_keys = pd.MultiIndex.from_frame(normalized.loc[weak, keys].drop_duplicates())
     lower = normalized.loc[normalized["qualifier"] == ">"].groupby(keys)["value_ppm"].max()
-    upper = normalized.loc[normalized["qualifier"] == "<"].groupby(keys)["value_ppm"].min()
+    upper = normalized.loc[(normalized["qualifier"] == "<") & ~weak].groupby(keys)["value_ppm"].min()
     bounds = pd.concat([lower.rename("lower"), upper.rename("upper")], axis=1)
-    conflicting = bounds.index[bounds["lower"] >= bounds["upper"]]
+    conflicting = bounds.index[_above(bounds["lower"] * (1 - BOUND_TOLERANCE), bounds["upper"])]
     data = merge_repeats(normalized)
     repeat_conflicts = pd.MultiIndex.from_frame(data.loc[data["reason"].str.contains("CONFLICT"), keys])
+    partial = data["method_code"].map(methods.set_index("method_code")["is_near_total"]).eq(False)
+    set_aside = partial & (data["qualifier"] == "<") & pd.MultiIndex.from_frame(data[keys]).isin(weak_keys)
+    data = data[~set_aside].copy()
     ranks = methods.set_index("method_code")["rank_priority"]
     data["rank"] = data["method_code"].map(ranks)
 
-    keys = ["sample_id", "element"]
     contested = data.groupby(keys)["method_code"].transform("size") > 1
     unranked = sorted(data.loc[contested & data["rank"].isna(), "method_code"].unique())
     tied = data[contested & data["rank"].notna()].duplicated([*keys, "rank"], keep=False)
@@ -138,10 +162,11 @@ def resolve(assays: pd.DataFrame, methods: pd.DataFrame, allow_unranked: bool = 
     flagged = selected_keys.isin(conflicting.union(repeat_conflicts))
     chosen_value = top["value_ppm"].to_numpy()
     violates_bound = (top["qualifier"].to_numpy() == "=") & (
-        (chosen_value <= lower.reindex(selected_keys).to_numpy())
-        | (chosen_value >= upper.reindex(selected_keys).to_numpy())
+        _below(chosen_value, lower.reindex(selected_keys).to_numpy())
+        | _above(chosen_value, upper.reindex(selected_keys).to_numpy())
     )
     flagged = flagged | violates_bound
+    top.loc[selected_keys.isin(weak_keys), "reason"] += "; '<' from a partial digest set aside"
     top.loc[flagged, "reason"] = "CONFLICT: incompatible assay bounds or repeats; " + top.loc[flagged, "reason"]
     top["dl_ppm"] = top["value_ppm"].where(top["qualifier"] != "=")
     return top.sort_values(keys)[DECISION_COLUMNS].reset_index(drop=True)

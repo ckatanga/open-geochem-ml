@@ -16,7 +16,9 @@ def evaluate(
 ) -> list[QAQCBatch]:
     """
     Build QA/QC results from assays on CRM, blank and duplicate samples. Assays need value_ppm.
-    Blanks use the loaded limit, or a multiple of the lowest '<' value in the same batch, method and element.
+    Blanks use the loaded limit, or a multiple of the observed detection limit: the lowest '<' value
+    in the same batch, method and element, or in any batch of that method when the batch has none.
+    A '<' blank needs a loaded limit to pass, because its own detection limit proves nothing.
     Duplicates use that same detection limit, when there is one, to relax the limit near it.
     Results that cannot be judged keep pass_flag None, so gaps stay visible.
     """
@@ -24,7 +26,14 @@ def evaluate(
     data = assays[assays["sample_id"].isin(info.index)]
     kind = data["sample_id"].map(info["sample_type"])
     # Best evidence of a detection limit: the lowest '<' value for that batch, method and element.
-    limits = assays[assays["qualifier"] == "<"].groupby(["batch_id", "method_code", "element"])["value_ppm"].min()
+    censored = assays[assays["qualifier"] == "<"]
+    limits = censored.groupby(["batch_id", "method_code", "element"])["value_ppm"].min()
+    method_limits = censored.groupby(["method_code", "element"])["value_ppm"].min()
+
+    def detection_limit(a) -> float | None:
+        own = limits.get((a.batch_id, a.method_code, a.element))
+        return own if own is not None else method_limits.get((a.method_code, a.element))
+
     certs = {(c.crm_id, c.element, c.method_code or ""): c for c in certificates.itertuples()}
     ceilings = {(b.element, b.method_code or ""): b.max_ppm for b in blank_limits.itertuples()}
     originals = data[data["repeat_no"] == 1].set_index(["sample_id", "element", "method_code"])
@@ -54,7 +63,7 @@ def evaluate(
                 result.z_score, result.pass_flag = None, False if wrong else None
                 result.warn_flag = None
         elif sample_type == SampleType.BLANK.value:
-            dl = limits.get((a.batch_id, a.method_code, a.element))
+            dl = detection_limit(a)
             cap = ceilings.get((a.element, a.method_code)) or ceilings.get((a.element, ""))
             result = QAQCBatch(
                 qaqc_type=QAQCType.BLANK, expected_val=0.0, lower_dl=dl, tolerance=cap, **common
@@ -63,7 +72,7 @@ def evaluate(
             # the entire feasible interval lies on one side of the blank limit.
             threshold = cap if cap is not None else (BLANK_DL_MULTIPLE * dl if dl is not None else None)
             if a.qualifier == "<":
-                result.pass_flag = True if threshold is not None and a.value_ppm <= threshold else None
+                result.pass_flag = True if cap is not None and a.value_ppm <= cap else None
             elif a.qualifier == ">":
                 result.pass_flag = False if threshold is not None and a.value_ppm >= threshold else None
         else:
@@ -73,7 +82,7 @@ def evaluate(
             parent = originals.loc[key]
             result = QAQCBatch(
                 qaqc_type=DUPLICATE_KIND[sample_type], expected_val=parent["value_ppm"],
-                lower_dl=limits.get((a.batch_id, a.method_code, a.element)), **common,
+                lower_dl=detection_limit(a), **common,
             )
             if a.qualifier != "=" or parent["qualifier"] != "=":
                 # Identical detection limits do not demonstrate duplicate precision.

@@ -199,7 +199,7 @@ def export(
     db: Path = DB_OPTION,
     project_id: Optional[str] = typer.Option(None, "--project", help="Export a single project_id."),
     exclude_below_dl: bool = typer.Option(False, "--exclude-below-dl", help="Leave below-detection values blank."),
-    failed_qaqc: str = typer.Option("exclude", "--failed-qaqc", help="'exclude' drops failed assays; 'require-pass' also drops unverified controls; 'warn' keeps them for diagnostics."),
+    failed_qaqc: str = typer.Option("exclude", "--failed-qaqc", help="'exclude' drops assays whose standard or blank failed; 'require-pass' also drops failed duplicates and unverified controls; 'warn' keeps everything for diagnostics."),
     conflicts: str = typer.Option("exclude", "--conflicts", help="'exclude' quarantines contradictory values; 'warn' keeps them for diagnostics."),
     include_qc: bool = typer.Option(False, "--include-qc", help="Keep standards, blanks and duplicates in the output."),
     allow_unranked: bool = typer.Option(False, "--allow-unranked", help="Let methods without a distinct rank compete, by code order."),

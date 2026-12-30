@@ -344,3 +344,80 @@ def test_all_conflicts_do_not_overwrite_previous_export(store, tmp_path):
     assert previous.path.read_bytes() == old_parquet
     assert previous.decisions_path.read_bytes() == old_decisions
     assert (tmp_path / "f.conflicts.csv").exists()
+
+
+@pytest.mark.parametrize("low_rank", [False, True])
+def test_partial_digest_below_detection_does_not_veto_near_total(store, tmp_path, low_rank):
+    if low_rank:  # the partial digest is preferred, but its '<' still says little about the total
+        store.upsert_methods([method("MS41", 1)])
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "6"), assay("S1", "<5", "MS41", batch="B2")])
+    gdf, out = export(store, tmp_path)
+    assert (gdf.loc["S1", "Cu_ppm"], gdf.loc["S1", "Cu_ppm_qual"]) == (6, "=")
+    assert out.audit["conflicting_values"] == 0
+    assert "partial digest set aside" in pd.read_csv(out.decisions_path).loc[0, "reason"]
+
+
+def test_two_near_total_methods_can_still_conflict_below_detection(store, tmp_path):
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([assay("S1", "6"), assay("S1", "<5", "OG62", batch="B2"), assay("S2", "7")])
+    assert set(export(store, tmp_path)[0].index) == {"S2"}
+
+
+@pytest.mark.parametrize("ore_grade,kept", [("9990", True), ("9000", True), ("8900", False)])
+def test_value_close_to_an_over_range_limit_is_noise(store, tmp_path, ore_grade, kept):
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([assay("S1", ">10000"), assay("S1", ore_grade, "OG62", batch="B2"), assay("S2", "7")])
+    gdf, _ = export(store, tmp_path)
+    assert ("S1" in gdf.index) is kept
+    if kept:
+        assert gdf.loc["S1", "Cu_ppm"] == float(ore_grade)
+
+
+def test_failed_duplicate_warns_without_dropping_the_batch(store, tmp_path):
+    store.upsert_samples([
+        sample("S1"), sample("S2"),
+        sample("DUP", sample_type="duplicate", parent_sample_id="S1", latitude=None, longitude=None),
+    ])
+    store.upsert_assays([assay("S1", "100"), assay("S2", "200"), assay("DUP", "140")])
+    gdf, out = export(store, tmp_path)
+    assert set(gdf.index) == {"S1", "S2"}
+    assert out.audit["failed_duplicate_combinations"] == ["B1/Cu/MS61"]
+    assert any("Duplicates failed" in w for w in out.warnings)
+    with pytest.raises(ValueError, match="Nothing to export"):
+        export(store, tmp_path, failed_qaqc="require-pass")
+
+
+def test_require_pass_drops_failed_duplicate_even_when_blank_passes(store, tmp_path):
+    qc_setup(store)
+    store.upsert_assays([assay("DUP", "900"), assay("S2", "300", batch="B3"), assay("BLK", "<1", batch="B3")])
+    assert set(export(store, tmp_path)[0].index) == {"S1", "S2"}
+    assert set(export(store, tmp_path, failed_qaqc="require-pass")[0].index) == {"S2"}
+
+
+def test_detection_limit_falls_back_to_other_batches(store):
+    store.upsert_samples([
+        sample("S1"), sample("S3"),
+        sample("DUP", sample_type="pulp_duplicate", parent_sample_id="S1", latitude=None, longitude=None),
+    ])
+    store.upsert_assays([assay("S1", "2"), assay("DUP", "3"), assay("S3", "<1", batch="B2")])
+    res = store.run_qaqc().iloc[0]
+    assert res["lower_dl"] == 1 and res["pass_flag"]
+
+
+def test_blank_is_not_judged_by_its_own_detection_limit(store):
+    store.upsert_samples([sample("BLK", sample_type="blank", latitude=None, longitude=None)])
+    store.upsert_assays([assay("BLK", "<100"), assay("BLK", "900", batch="B2")])
+    res = store.run_qaqc().set_index("batch_id")["pass_flag"]
+    assert pd.isna(res["B1"])
+    assert res["B2"] == False  # noqa: E712  a measured blank is still held to 5 detection limits
+
+
+def test_exclusions_that_shift_grades_are_reported(store, tmp_path):
+    qc_setup(store)
+    _, out = export(store, tmp_path)
+    assert out.audit["grade_shift"]["Cu"]["mean_before"] == 350
+    assert out.audit["grade_shift"]["Cu"]["mean_after"] == 400
+    assert any("grade distribution" in w for w in out.warnings)
+    _, kept = export(store, tmp_path, failed_qaqc="warn")
+    assert kept.audit["grade_shift"] == {}
