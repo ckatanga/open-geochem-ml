@@ -38,13 +38,19 @@ def merge_repeats(assays: pd.DataFrame) -> pd.DataFrame:
             "combined " + out["n_results"].astype(str) + " repeats",
         ),
     )
-    # Mixed '<' and '>' repeats contradict each other, so keep them visible.
-    kinds = out.groupby(keys)["qualifier"].transform("nunique")
-    out.loc[~has_exact & (kinds > 1), "reason"] = "CONFLICT: repeats are both above and below range"
+    lower = out["value_ppm"].where(out["qualifier"] == ">").groupby(group).transform("max")
+    upper = out["value_ppm"].where(out["qualifier"] == "<").groupby(group).transform("min")
+    bad_bounds = lower.notna() & upper.notna() & (lower >= upper)
+    bad_exact = exact & ((out["value_ppm"] <= lower) | (out["value_ppm"] >= upper))
+    bad_exact = bad_exact.groupby(group).transform("any")
+    conflict = bad_bounds | bad_exact
+    out.loc[conflict, "reason"] = "CONFLICT: repeated measurements disagree with assay bounds"
+    mixed = ~has_exact & lower.notna() & upper.notna() & ~conflict
+    out.loc[mixed, "reason"] = "compatible upper and lower bounds; other bound retained in raw assays"
 
     out = out[exact | ~has_exact].copy()
-    grouped = out.groupby(keys)["value_ppm"]
-    # Censored repeats: the lowest '<' and the highest '>' carry the most information.
+    grouped = out.groupby(keys + ["qualifier"])["value_ppm"]
+    # Combine only like qualifiers; never use an upper bound as a lower bound.
     combined = grouped.transform("mean").where(
         out["qualifier"] == "=",
         grouped.transform("min").where(out["qualifier"] == "<", grouped.transform("max")),
@@ -62,7 +68,7 @@ def _pick(group: pd.DataFrame) -> tuple[int, str]:
 
     qualifiers, values = group["qualifier"].to_numpy(), group["value_ppm"].to_numpy()
     above = q == ">"
-    fits = (qualifiers == "=") & ((values >= limit) if above else (values <= limit))
+    fits = (qualifiers == "=") & ((values > limit) if above else (values < limit))
     if fits.any():
         word = "over-range" if above else "below detection"
         return int(np.argmax(fits)), f"{first['method_code']} was {word}; used a method that measured it"
@@ -70,6 +76,8 @@ def _pick(group: pd.DataFrame) -> tuple[int, str]:
     best = int(same[np.argmax(values[same])] if above else same[np.argmin(values[same])])
     if (qualifiers == "=").any():
         return best, "CONFLICT: an uncensored result contradicts the censored one; check the certificates"
+    if (qualifiers != q).any():
+        return best, "compatible upper and lower bounds; other bound retained in raw assays"
     return best, "every method over-range" if above else "every method below detection"
 
 
@@ -81,7 +89,14 @@ def resolve(assays: pd.DataFrame, methods: pd.DataFrame, allow_unranked: bool = 
     """
     if assays.empty:
         return pd.DataFrame(columns=DECISION_COLUMNS)
-    data = merge_repeats(to_ppm(assays))
+    normalized = to_ppm(assays)
+    keys = ["sample_id", "element"]
+    lower = normalized.loc[normalized["qualifier"] == ">"].groupby(keys)["value_ppm"].max()
+    upper = normalized.loc[normalized["qualifier"] == "<"].groupby(keys)["value_ppm"].min()
+    bounds = pd.concat([lower.rename("lower"), upper.rename("upper")], axis=1)
+    conflicting = bounds.index[bounds["lower"] >= bounds["upper"]]
+    data = merge_repeats(normalized)
+    repeat_conflicts = pd.MultiIndex.from_frame(data.loc[data["reason"].str.contains("CONFLICT"), keys])
     ranks = methods.set_index("method_code")["rank_priority"]
     data["rank"] = data["method_code"].map(ranks)
 
@@ -118,6 +133,16 @@ def resolve(assays: pd.DataFrame, methods: pd.DataFrame, allow_unranked: bool = 
         top = pd.concat([top.drop(review.index), *chosen])
 
     top["reason"] = np.where(top["reason"] == "", top["pick_reason"], top["pick_reason"] + "; " + top["reason"])
+    # A conflicting bound/repeat must remain visible even if a different method wins.
+    selected_keys = pd.MultiIndex.from_frame(top[keys])
+    flagged = selected_keys.isin(conflicting.union(repeat_conflicts))
+    chosen_value = top["value_ppm"].to_numpy()
+    violates_bound = (top["qualifier"].to_numpy() == "=") & (
+        (chosen_value <= lower.reindex(selected_keys).to_numpy())
+        | (chosen_value >= upper.reindex(selected_keys).to_numpy())
+    )
+    flagged = flagged | violates_bound
+    top.loc[flagged, "reason"] = "CONFLICT: incompatible assay bounds or repeats; " + top.loc[flagged, "reason"]
     top["dl_ppm"] = top["value_ppm"].where(top["qualifier"] != "=")
     return top.sort_values(keys)[DECISION_COLUMNS].reset_index(drop=True)
 

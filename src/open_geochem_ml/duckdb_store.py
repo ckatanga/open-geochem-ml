@@ -149,6 +149,16 @@ class GeochemStore:
         self.con.unregister("incoming_raw")
         on = " AND ".join(f"t.{k} = i.{k}" for k in keys)
         differs = " OR ".join(f't."{c}" IS DISTINCT FROM i."{c}"' for c in frame.columns)
+        if table == "samples":
+            collision = self.con.execute(
+                "SELECT t.sample_id, t.project_id, i.project_id FROM samples t JOIN incoming i "
+                "USING (sample_id) WHERE t.project_id IS DISTINCT FROM i.project_id LIMIT 3"
+            ).fetchall()
+            if collision:
+                raise ValueError(
+                    f"Sample IDs already belong to another project: {collision}. "
+                    "Use globally unique, project-prefixed sample and parent IDs in metadata and assay files."
+                )
         matched, changed = self.con.execute(
             f"SELECT count(*), count(*) FILTER (WHERE {differs}) FROM incoming i JOIN {table} t ON {on}"
         ).fetchone()
@@ -210,15 +220,18 @@ class GeochemStore:
         project_id: Optional[str] = None,
         exclude_below_dl: bool = False,
         include_qc: bool = False,
-        failed_qaqc: Literal["warn", "exclude"] = "warn",
+        failed_qaqc: Literal["warn", "exclude", "require-pass"] = "exclude",
         allow_unranked: bool = False,
+        conflicts: Literal["warn", "exclude"] = "exclude",
     ) -> ExportResult:
         """
         Write one row per sample with '<element>_ppm', its qualifier and its detection limit,
         plus a decisions file that explains every chosen value and a JSON audit.
         """
-        if failed_qaqc not in ("warn", "exclude"):
-            raise ValueError("failed_qaqc must be 'warn' or 'exclude'.")
+        if failed_qaqc not in ("warn", "exclude", "require-pass"):
+            raise ValueError("failed_qaqc must be 'warn', 'exclude' or 'require-pass'.")
+        if conflicts not in ("warn", "exclude"):
+            raise ValueError("conflicts must be 'warn' or 'exclude'.")
         out = Path(output_path)
         warnings: list[str] = []
         qaqc = self.run_qaqc()
@@ -243,15 +256,24 @@ class GeochemStore:
             [k in hit for k in zip(assays["batch_id"], assays["element"], assays["method_code"])],
             index=assays.index, dtype=bool,
         )
+        keys = list(zip(assays["batch_id"], assays["element"], assays["method_code"]))
+        passed = qaqc[qaqc["pass_flag"].eq(True)]
+        good = set(zip(passed["batch_id"], passed["element"], passed["method_code"]))
+        unknown = qaqc[qaqc["pass_flag"].isna()]
+        inconclusive = set(zip(unknown["batch_id"], unknown["element"], unknown["method_code"]))
+        unverified = set(keys) - good - hit
+        uncertain = unverified | (set(keys) & inconclusive)
         if bad.any():
-            verb = "were left out" if failed_qaqc == "exclude" else "were kept"
-            pairs = sorted({f"{b}/{e}" for b, e, _ in hit})
+            verb = "were kept" if failed_qaqc == "warn" else "were left out"
+            pairs = sorted({f"{b}/{e}/{m}" for b, e, m in set(keys) & hit})
             warnings.append(f"{int(bad.sum())} assay(s) from failed QA/QC {verb}: {pairs[:6]}")
-            if failed_qaqc == "exclude":
-                assays = assays[~bad]
-        unchecked = sorted(set(assays["batch_id"]) - set(qaqc.loc[qaqc["pass_flag"].notna(), "batch_id"]))
-        if unchecked:
-            warnings.append(f"{len(unchecked)} batch(es) have no usable QA/QC result: {unchecked[:5]}")
+        if uncertain:
+            pairs = sorted(f"{b}/{e}/{m}" for b, e, m in uncertain)
+            warnings.append(f"{len(uncertain)} batch/element/method combination(s) have no usable QA/QC pass or an inconclusive control: {pairs[:5]}")
+        rejected = bad if failed_qaqc != "warn" else pd.Series(False, index=assays.index)
+        if failed_qaqc == "require-pass":
+            rejected = rejected | pd.Series([k in uncertain for k in keys], index=assays.index, dtype=bool)
+        assays = assays[~rejected]
 
         drifting = qaqc[qaqc["warn_flag"].eq(True).fillna(False).astype(bool)]
         if len(drifting):
@@ -270,9 +292,20 @@ class GeochemStore:
         if decisions.empty:
             raise ValueError("Nothing to export: no assays match the selected samples and options.")
 
-        conflicts = decisions[decisions["reason"].str.contains("CONFLICT")]
-        if len(conflicts):
-            warnings.append(f"{len(conflicts)} value(s) have contradictory results. Search the decisions file for CONFLICT.")
+        conflict_mask = decisions["reason"].str.contains("CONFLICT")
+        audit_decisions = decisions.copy()
+        audit_decisions["included_in_features"] = ~conflict_mask if conflicts == "exclude" else True
+        if conflict_mask.any():
+            action = "excluded" if conflicts == "exclude" else "retained for diagnostic review"
+            warnings.append(f"{int(conflict_mask.sum())} value(s) have contradictory results and were {action}. Search the decisions file for CONFLICT.")
+        if conflicts == "exclude":
+            decisions = decisions[~conflict_mask]
+        if decisions.empty:
+            # Preserve the decision evidence even when no numerical feature is safe to export.
+            out.parent.mkdir(parents=True, exist_ok=True)
+            path = out.with_suffix(".conflicts.csv")
+            audit_decisions.to_csv(path, index=False)
+            raise ValueError(f"Nothing to export after excluding contradictory values; inspect {path.name}. Existing feature files were not changed.")
         over = decisions[decisions["qualifier"] == ">"]
         if len(over):
             warnings.append(
@@ -306,11 +339,15 @@ class GeochemStore:
         out.parent.mkdir(parents=True, exist_ok=True)
         gdf.to_parquet(out, write_covering_bbox=True)
         decisions_path = out.with_suffix(".decisions.csv")
-        decisions.to_csv(decisions_path, index=False)
+        audit_decisions.to_csv(decisions_path, index=False)
         audit = {
             "samples": len(gdf),
             "project": project_id,
             "failed_qaqc_policy": failed_qaqc,
+            "conflict_policy": conflicts,
+            "assays_excluded_by_qaqc": int(rejected.sum()),
+            "unverified_qaqc_combinations": sorted(f"{b}/{e}/{m}" for b, e, m in uncertain),
+            "conflicting_values": int(conflict_mask.sum()),
             "qaqc": {
                 "passed": int(qaqc["pass_flag"].eq(True).sum()),
                 "failed": int(qaqc["pass_flag"].eq(False).sum()),

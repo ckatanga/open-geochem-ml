@@ -18,12 +18,14 @@ Use the headers in [samples.csv](../examples/synthetic/samples.csv), [methods.cs
 
 Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS61_Cu_ppm` and `Au-AA23 Au ppm`. A method in the header overrides `--method`. Columns that are not loaded are always listed.
 
+Sample IDs are globally unique within a database. Prefix sample IDs with the project code (including parent IDs and IDs in laboratory files), or maintain separate databases. Reassigning an existing sample ID to another project is rejected before writing any sample metadata. Method and batch identifiers must also be globally unique for distinct lab methods and jobs.
+
 ## How a value is chosen
 
 1. Uncensored repeats from the same method are averaged.
 2. The method with the lowest `rank_priority` wins.
 3. If that result is over-range (`>10000`) or below detection (`<5`), a lower-ranked method takes over when it measured a consistent value.
-4. Inspect `CONFLICT` flags when an exact result contradicts a preferred censored result. These checks do not cover every possible contradiction between certificates.
+4. Incompatible lower and upper bounds, or measured values that contradict a reported bound, are flagged as `CONFLICT`. Conflicting values are excluded from features by default; the decisions file preserves them for review. Only for diagnosis, use `--conflicts warn` to retain them. Different digestion methods may not be comparable: a flag calls for geological review, not a conclusion that either certificate is wrong.
 5. If competing methods have no distinct rank, the export stops.
 
 ## What the export writes
@@ -31,7 +33,7 @@ Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS6
 | File | Contents |
 |---|---|
 | `features.parquet` | One row per sample. Each element has `Cu_ppm`, `Cu_ppm_qual` (`=`, `<` or `>`) and `Cu_ppm_dl` |
-| `features.decisions.csv` | The chosen lab result, method, batch and reason for every value |
+| `features.decisions.csv` | The chosen lab result, method, batch, reason and inclusion flag for every resolved value (including quarantined conflicts) |
 | `features.audit.json` | Coverage, methods used, QA/QC totals and warnings |
 
 Rows are sorted along a Hilbert curve with a bounding-box column, so readers can filter by area.
@@ -43,11 +45,11 @@ Rows are sorted along a Hilbert curve with a bounding-box column, so readers can
 | Check | Default limit |
 |---|---|
 | Reference material | Within 3 certified standard deviations. Beyond 2 SD it passes with a warning |
-| Blank | The value in `blank_limits.csv`, or 5 times the lowest detection limit seen for that method |
+| Blank | The value in `blank_limits.csv`, or 5 times the lowest detection limit seen for the same batch, method and element |
 | Field duplicate | 30% relative difference, plus 2 detection limits when one is known |
 | Pulp duplicate | 10% relative difference, plus 2 detection limits when one is known |
 
-The detection limit is the lowest `<` value seen for that method and element. When there is none, duplicates use the relative limit alone.
+The observed detection limit is the lowest `<` value for the same batch, method and element. A censored blank can pass only when its upper bound is at or below the accepted threshold. An overlapping bound is inconclusive; an over-range blank fails only when its lower bound already rules out compliance. Identical censored duplicate results do not establish precision. When no detection limit is known, duplicates use the relative limit alone.
 
 ### Precision by grade
 
@@ -60,7 +62,7 @@ The detection limit is the lowest `<` value seen for that method and element. Wh
 
 The command exits with code 2 if a judged bin fails. The 2 SD rule flags single results; it does not yet apply rules on consecutive standards, because analysis order is not recorded.
 
-These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table. Assays from a failed batch, method and element are kept with a warning, or removed with `--failed-qaqc exclude`.
+These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table. Assays from a failed batch, method and element are excluded by default. Unverified or inconclusive controls are reported separately at the batch/element/method level. For stricter analysis use `--failed-qaqc require-pass` to exclude those too. This requires at least one passing control, not a complete project-approved control program; obtain a geologist’s sign-off. For diagnostic review only, `--failed-qaqc warn` retains failed assays. The audit records how many assays were excluded.
 
 ## Transforms
 

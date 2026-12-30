@@ -50,7 +50,7 @@ python -m pytest -q
 
 The [benchmark check](examples/verify_demo.py) parses 1,127 assay records, runs 20 control checks and compares the chosen grades with the saved benchmark. It needs only NumPy, pandas and Pydantic 2, so it also runs before the full install with `PYTHONPATH=src python examples/verify_demo.py`.
 
-**One failed control is intentional.** The synthetic blank `JOB2_BLK` contains 240 ppm copper against a 10 ppm limit. The QA/QC command exits with code 2. The demo expects this and continues with a warning so you can inspect the affected data. Use `--failed-qaqc exclude` on export to remove results for a failed batch, method and element.
+**One failed control is intentional.** The synthetic blank `JOB2_BLK` contains 240 ppm copper against a 10 ppm limit. The QA/QC command exits with code 2. The demo expects this and exports the safer default feature table, excluding failed batch/method/element combinations. Copper coverage falls from 240 to 135 intervals. A separately named diagnostic file retains failed assays using `--failed-qaqc warn` only to reproduce the benchmark above. Use `--failed-qaqc require-pass` for stronger screening of unverified or inconclusive controls.
 
 ## Inspect the output
 
@@ -59,7 +59,8 @@ The full demo rebuilds its own database in `output/`. Keep your own project data
 | Output | What to inspect |
 |---|---|
 | `demo.duckdb` | Raw assays, units, method priorities, samples and quality controls |
-| `features.parquet` | One row per interval, coordinates, grades, qualifiers and validation groups |
+| `features.parquet` | One row per interval, coordinates, grades, qualifiers and validation groups; failed QC and conflicts excluded |
+| `features_diagnostic.parquet` | Synthetic benchmark only; retains the deliberately failed QC batch |
 | `features.decisions.csv` | Which method and batch supplied each value, and why |
 | `features.audit.json` | Coverage, missing controls, failures and warnings |
 | `features_clr.parquet` | Centred log-ratio features for complete rows in the selected element set |
@@ -74,7 +75,7 @@ Standards pass within 3 certified standard deviations, and a result beyond 2 SD 
 
 Split drilling data by hole using `cv_group`. Random interval splits can put adjacent measurements from the same hole into both training and validation. Drill intervals currently share collar coordinates, so deviated holes require downhole survey corrections before 3D interpretation.
 
-All bundled readings, locations and identifiers are synthetic. The [public data notes](docs/public-data.md) outline ways to test other datasets. The method rankings and control limits need geological review for each project.
+Sample IDs must be globally unique across projects; a collision is rejected rather than overwriting metadata. Conflicting bounds are quarantined by default and remain in the decision log. All bundled readings, locations and identifiers are synthetic. The [public data notes](docs/public-data.md) outline ways to test other datasets. The method rankings and control limits need geological review for each project.
 
 ## Project layout
 

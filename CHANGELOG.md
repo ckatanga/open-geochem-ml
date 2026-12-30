@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Bounds-aware blank checks: indeterminate limits no longer pass by default; censored duplicates are not judged. Detection limits are scoped to batch, method and element.
+- Incompatible assay bounds and repeat conflicts are flagged and excluded from features by default, with decision evidence retained.
+- Prevent cross-project metadata overwrite by rejecting sample ID collisions; IDs must be globally unique.
+- Exclude failed QC by default; report missing/inconclusive coverage per batch, method and element. Add require-pass mode and an explicitly diagnostic benchmark export.
+
 ## 0.3.0
 
 - Package layout: code in `src/open_geochem_ml`, tests in `tests/`, the synthetic example in `examples/`, guides in `docs/`. Module names drop the `geochem_` prefix, so imports are now `from open_geochem_ml.resolve import resolve`.

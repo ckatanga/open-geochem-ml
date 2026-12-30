@@ -29,14 +29,18 @@ def main() -> None:
         run("ingest", "--db", db, "--assays", DATA / f"{job}_{name}.csv", "--batch-id", job, "--method", method)
     run("qaqc", "--db", db, ok=(2,))  # the demo contains one contaminated blank
     run("export", OUT / "features.parquet", "--db", db, "--project", "SYNTHETIC")
+    safe = gpd.read_parquet(OUT / "features.parquet")
+    print(f"Default QC exclusion: {safe['Cu_ppm'].notna().sum()} of {len(safe)} intervals have a copper result.")
+    # Diagnostic only: reproduce the synthetic benchmark without the planted QA/QC exclusion.
+    run("export", OUT / "features_diagnostic.parquet", "--db", db, "--project", "SYNTHETIC", "--failed-qaqc", "warn")
     run("transform", OUT / "features.parquet", OUT / "features_clr.parquet",
         "--elements", "Cu_ppm,Co_ppm,Fe_ppm", "--missing", "drop")
 
     truth = pd.read_csv(DATA / "truth.csv").set_index("sample_id")["Cu_ppm"]
-    got = gpd.read_parquet(OUT / "features.parquet").set_index("sample_id")["Cu_ppm"]
+    got = gpd.read_parquet(OUT / "features_diagnostic.parquet").set_index("sample_id")["Cu_ppm"]
     capped = got.clip(upper=10000)
     rich = truth[truth > 10000].index
-    print(f"\nScore against known copper grades ({len(rich)} samples above 1% Cu)")
+    print(f"\nDiagnostic score (failed QC retained) against known copper grades ({len(rich)} samples above 1% Cu)")
     for label, values in (("Capped at 10,000 ppm", capped), ("This pipeline", got)):
         error = np.median(np.abs(values[rich] / truth[rich] - 1))
         print(f"  {label:<22} median error {error:6.1%}   mean grade {values[rich].mean() / 1e4:.2f}% Cu")

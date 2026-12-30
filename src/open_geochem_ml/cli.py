@@ -199,7 +199,8 @@ def export(
     db: Path = DB_OPTION,
     project_id: Optional[str] = typer.Option(None, "--project", help="Export a single project_id."),
     exclude_below_dl: bool = typer.Option(False, "--exclude-below-dl", help="Leave below-detection values blank."),
-    failed_qaqc: str = typer.Option("warn", "--failed-qaqc", help="'warn' keeps assays from failed QA/QC, 'exclude' drops them."),
+    failed_qaqc: str = typer.Option("exclude", "--failed-qaqc", help="'exclude' drops failed assays; 'require-pass' also drops unverified controls; 'warn' keeps them for diagnostics."),
+    conflicts: str = typer.Option("exclude", "--conflicts", help="'exclude' quarantines contradictory values; 'warn' keeps them for diagnostics."),
     include_qc: bool = typer.Option(False, "--include-qc", help="Keep standards, blanks and duplicates in the output."),
     allow_unranked: bool = typer.Option(False, "--allow-unranked", help="Let methods without a distinct rank compete, by code order."),
 ) -> None:
@@ -207,7 +208,7 @@ def export(
     with _open(db) as store:
         try:
             res = store.export_ml_geoparquet(
-                output, project_id, exclude_below_dl, include_qc, failed_qaqc, allow_unranked  # type: ignore[arg-type]
+                output, project_id, exclude_below_dl, include_qc, failed_qaqc, allow_unranked, conflicts  # type: ignore[arg-type]
             )
         except ValueError as exc:
             raise _fail(str(exc)) from exc

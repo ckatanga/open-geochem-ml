@@ -86,7 +86,7 @@ def test_below_detection_uses_more_sensitive_method(store, tmp_path) -> None:
 def test_contradictory_methods_are_flagged_not_hidden(store, tmp_path) -> None:
     store.upsert_samples([sample("S1")])
     store.upsert_assays([assay("S1", ">10000"), assay("S1", "300", "MS41", batch="B2")])
-    gdf, res = export(store, tmp_path)
+    gdf, res = export(store, tmp_path, conflicts="warn")
     assert gdf.loc["S1", "Cu_ppm_qual"] == ">"
     assert any("contradictory" in w for w in res.warnings)
 
@@ -120,6 +120,7 @@ def qc_setup(store) -> None:
         sample("DUP", sample_type="duplicate", parent_sample_id="S1", latitude=None, longitude=None),
     ])
     store.upsert_certificates([CRMCertificate(crm_id="C1", element="Cu", certified_ppm=780, sd_ppm=25)])
+    store.upsert_blank_limits([BlankLimit(element="Cu", max_ppm=10)])
     store.upsert_assays([
         assay("S1", "400"), assay("DUP", "410"), assay("STD", "790"), assay("BLK", "<1"),
         assay("S2", "300", batch="B2"), assay("BLK", "500", batch="B2"),
@@ -131,7 +132,7 @@ def test_qc_samples_are_judged_and_kept_out_of_features(store, tmp_path) -> None
     res = store.run_qaqc().set_index(["batch_id", "qaqc_type"])["pass_flag"]
     assert res["B1", "crm"] and res["B1", "blank"] and res["B1", "field_duplicate"]
     assert not res["B2", "blank"]
-    gdf, out = export(store, tmp_path)
+    gdf, out = export(store, tmp_path, failed_qaqc="warn")
     assert set(gdf.index) == {"S1", "S2"}
     assert any("failed QA/QC" in w for w in out.warnings)
 
@@ -265,3 +266,81 @@ def test_twenty_thousand_assays_load_quickly(store) -> None:
     assert store.upsert_assays(items).new == 20000
     assert time.perf_counter() - start < 15
     assert np.isclose(store.con.execute("SELECT sum(numeric_value) FROM assays_raw").fetchone()[0], 20000)
+
+
+@pytest.mark.parametrize("text,expected", [("<100", None), ("<10", True), (">10", False), (">5", None)])
+def test_censored_blank_only_passes_when_bound_proves_compliance(store, text, expected):
+    store.upsert_samples([sample("BLK", sample_type="blank", latitude=None, longitude=None)])
+    store.upsert_blank_limits([BlankLimit(element="Cu", max_ppm=10)])
+    store.upsert_assays([assay("BLK", text)])
+    actual = store.run_qaqc().iloc[0]["pass_flag"]
+    assert pd.isna(actual) if expected is None else bool(actual) is expected
+
+
+@pytest.mark.parametrize("same_method", [True, False])
+def test_incompatible_bounds_are_quarantined(store, tmp_path, same_method):
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([
+        assay("S1", ">500"),
+        assay("S1", "<100", "MS61" if same_method else "OG62", batch="B2"),
+        assay("S2", "10"),
+    ])
+    gdf, out = export(store, tmp_path)
+    assert set(gdf.index) == {"S2"}
+    evidence = pd.read_csv(out.decisions_path).set_index("sample_id")
+    assert "CONFLICT" in evidence.loc["S1", "reason"]
+    assert not evidence.loc["S1", "included_in_features"]
+
+
+def test_compatible_bounds_are_not_conflicts(store, tmp_path):
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", ">100"), assay("S1", "<500", batch="B2")])
+    gdf, out = export(store, tmp_path)
+    assert gdf.loc["S1", "Cu_ppm"] == 100
+    assert gdf.loc["S1", "Cu_ppm_qual"] == ">"
+    assert out.audit["conflicting_values"] == 0
+
+
+def test_cross_project_sample_id_collision_refused_atomically(store):
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "5")])
+    with pytest.raises(ValueError, match="another project"):
+        store.upsert_samples([sample("S1", project_id="OTHER"), sample("X1", project_id="OTHER")])
+    assert store.con.execute("SELECT sample_id, project_id FROM samples").fetchall() == [("S1", "CB")]
+    assert store.trace("S1").iloc[0]["numeric_value"] == 5
+    assert store.upsert_samples([sample("OTHER-S1", project_id="OTHER")]).new == 1
+
+
+def test_default_excludes_failed_qaqc_and_require_pass_checks_element(store, tmp_path):
+    qc_setup(store)
+    store.upsert_assays([assay("S1", "5", element="Au")])
+    gdf, out = export(store, tmp_path)
+    assert set(gdf.index) == {"S1"}
+    assert out.audit["assays_excluded_by_qaqc"] == 1
+    assert "B1/Au/MS61" in out.audit["unverified_qaqc_combinations"]
+    strict, _ = export(store, tmp_path, failed_qaqc="require-pass")
+    assert "Au_ppm" not in strict
+    assert strict.loc["S1", "Cu_ppm"] == 400
+
+
+def test_exact_value_inconsistent_with_bound_is_excluded(store, tmp_path):
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([
+        assay("S1", "100"), assay("S1", ">500", "OG62", batch="B2"), assay("S2", "7")
+    ])
+    gdf, result = export(store, tmp_path)
+    assert set(gdf.index) == {"S2"}
+    assert result.audit["conflicting_values"] == 1
+
+
+def test_all_conflicts_do_not_overwrite_previous_export(store, tmp_path):
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "100")])
+    _, previous = export(store, tmp_path)
+    old_parquet, old_decisions = previous.path.read_bytes(), previous.decisions_path.read_bytes()
+    store.upsert_assays([assay("S1", ">500", "OG62", batch="B2")])
+    with pytest.raises(ValueError, match="Nothing to export after excluding contradictory"):
+        export(store, tmp_path)
+    assert previous.path.read_bytes() == old_parquet
+    assert previous.decisions_path.read_bytes() == old_decisions
+    assert (tmp_path / "f.conflicts.csv").exists()
