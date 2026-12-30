@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from geochem_generic_csv import parse_lab_csv, parse_raw_value
-from geochem_assay_long import AssayQualifier, ConcentrationUnit
-from geochem_units import convert_to_ppm, parse_header, parse_unit
+from open_geochem_ml.assay_long import AssayQualifier, ConcentrationUnit
+from open_geochem_ml.generic_csv import parse_lab_csv, parse_raw_value
+from open_geochem_ml.units import convert_to_ppm, parse_header, parse_unit
 
 
 @pytest.mark.parametrize(

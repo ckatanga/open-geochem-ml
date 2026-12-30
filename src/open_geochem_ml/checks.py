@@ -2,8 +2,8 @@
 
 import pandas as pd
 
-from geochem_qaqc import QAQCBatch, QAQCType
-from geochem_sample_metadata import SampleType
+from open_geochem_ml.qaqc import QAQCBatch, QAQCType
+from open_geochem_ml.sample_metadata import SampleType
 
 DUPLICATE_KIND = {
     SampleType.DUPLICATE.value: QAQCType.FIELD_DUPLICATE,

@@ -5,11 +5,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from geochem_assay_long import AssayRaw
-from geochem_methods import AnalyticalMethod
-from geochem_qaqc import BlankLimit, CRMCertificate
-from geochem_sample_metadata import Sample
-from geochem_duckdb_store import GeochemStore
+from open_geochem_ml.assay_long import AssayRaw
+from open_geochem_ml.duckdb_store import GeochemStore
+from open_geochem_ml.methods import AnalyticalMethod
+from open_geochem_ml.qaqc import BlankLimit, CRMCertificate
+from open_geochem_ml.sample_metadata import Sample
 
 RANKS = {"MS61": (10, True), "OG62": (20, True), "MS41": (50, False)}
 

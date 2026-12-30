@@ -11,12 +11,12 @@ from pydantic import BaseModel, ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from geochem_generic_csv import parse_lab_csv
-from geochem_methods import AnalyticalMethod
-from geochem_qaqc import BlankLimit, CRMCertificate
-from geochem_sample_metadata import Sample
-from geochem_duckdb_store import GeochemStore, UpsertResult
-from geochem_compositional import centered_log_ratio, impute_censored
+from open_geochem_ml.compositional import centered_log_ratio, impute_censored
+from open_geochem_ml.duckdb_store import GeochemStore, UpsertResult
+from open_geochem_ml.generic_csv import parse_lab_csv
+from open_geochem_ml.methods import AnalyticalMethod
+from open_geochem_ml.qaqc import BlankLimit, CRMCertificate
+from open_geochem_ml.sample_metadata import Sample
 
 app = typer.Typer(
     name="geochem-ml",

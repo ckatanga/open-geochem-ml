@@ -7,13 +7,13 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent
-DATA, OUT = ROOT, ROOT / "output"
+ROOT = Path(__file__).resolve().parent.parent
+DATA, OUT = ROOT / "examples" / "synthetic", ROOT / "output"
 
 
 def run(*args: object, ok: tuple[int, ...] = (0,)) -> None:
     print("\n$ geochem-ml", *[Path(a).name if isinstance(a, Path) else a for a in args], flush=True)
-    code = subprocess.run([sys.executable, str(ROOT / "geochem_cli.py"), *map(str, args)]).returncode
+    code = subprocess.run([sys.executable, "-m", "open_geochem_ml", *map(str, args)]).returncode
     if code not in ok:
         raise SystemExit(code)
 

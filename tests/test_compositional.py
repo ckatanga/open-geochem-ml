@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from geochem_compositional import centered_log_ratio, impute_censored, inverse_clr
+from open_geochem_ml.compositional import centered_log_ratio, impute_censored, inverse_clr
 
 
 def test_impute_censored_multiplicative_preserves_ratios() -> None:

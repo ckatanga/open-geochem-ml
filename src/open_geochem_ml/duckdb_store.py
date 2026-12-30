@@ -9,12 +9,12 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-from geochem_checks import evaluate
-from geochem_resolve import resolve, to_ppm
-from geochem_assay_long import AssayRaw
-from geochem_methods import AnalyticalMethod
-from geochem_qaqc import BlankLimit, CRMCertificate, QAQCBatch
-from geochem_sample_metadata import QC_SAMPLE_TYPES, Sample
+from open_geochem_ml.assay_long import AssayRaw
+from open_geochem_ml.checks import evaluate
+from open_geochem_ml.methods import AnalyticalMethod
+from open_geochem_ml.qaqc import BlankLimit, CRMCertificate, QAQCBatch
+from open_geochem_ml.resolve import resolve, to_ppm
+from open_geochem_ml.sample_metadata import QC_SAMPLE_TYPES, Sample
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}

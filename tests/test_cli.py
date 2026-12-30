@@ -5,9 +5,9 @@ import pandas as pd
 import pytest
 from typer.testing import CliRunner
 
-from geochem_cli import app
+from open_geochem_ml.cli import app
 
-DATA = Path(__file__).resolve().parent
+DATA = Path(__file__).resolve().parent.parent / "examples" / "synthetic"
 run = CliRunner().invoke
 
 
