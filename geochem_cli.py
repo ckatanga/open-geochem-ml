@@ -1,0 +1,227 @@
+import csv
+import json
+from pathlib import Path
+from typing import Optional
+
+import duckdb
+import geopandas as gpd
+import pandas as pd
+import typer
+from pydantic import BaseModel, ValidationError
+from rich.console import Console
+from rich.table import Table
+
+from geochem_generic_csv import parse_lab_csv
+from geochem_methods import AnalyticalMethod
+from geochem_qaqc import BlankLimit, CRMCertificate
+from geochem_sample_metadata import Sample
+from geochem_duckdb_store import GeochemStore, UpsertResult
+from geochem_compositional import centered_log_ratio, impute_censored
+
+app = typer.Typer(
+    name="geochem-ml",
+    help="Standardize geochemical assay data into ML-ready DuckDB and GeoParquet datasets.",
+    no_args_is_help=True,
+)
+console = Console()
+DB_OPTION = typer.Option(Path("data/open_geochem.duckdb"), "--db", help="Path to DuckDB file.")
+
+
+def _fail(message: str) -> typer.Exit:
+    console.print("[red]Error:[/red]", message, markup=True, highlight=False)
+    return typer.Exit(code=1)
+
+
+def _warn(message: str) -> None:
+    console.print("[yellow]![/yellow]", message, highlight=False)
+
+
+def _report(name: str, res: UpsertResult) -> None:
+    console.print(f"[green]✓[/green] {name}: {res.new} new, {res.changed} changed, {res.unchanged} unchanged.")
+
+
+def _read_models(path: Path, model: type[BaseModel]) -> tuple[list, list[str]]:
+    items, errors = [], []
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        for idx, row in enumerate(csv.DictReader(f), start=2):
+            clean = {k: v.strip() for k, v in row.items() if k and isinstance(v, str) and v.strip()}
+            try:
+                items.append(model(**clean))
+            except ValidationError as exc:
+                detail = "; ".join(e["msg"] if not e["loc"] else f"{e['loc'][0]}: {e['msg']}" for e in exc.errors())
+                errors.append(f"Row {idx}: {detail}")
+    return items, errors
+
+
+def _show_errors(errors: list[str], what: str) -> None:
+    if errors:
+        _warn(f"{len(errors)} {what} failed validation and were not loaded:")
+        for err in errors[:5]:
+            console.print("  -", err, markup=False, highlight=False)
+        if len(errors) > 5:
+            console.print(f"  ... and {len(errors) - 5} more")
+
+
+def _open(db: Path, must_exist: bool = True) -> GeochemStore:
+    if must_exist and not db.exists():
+        raise _fail(f"Database not found at {db}")
+    db.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return GeochemStore(db)
+    except (RuntimeError, duckdb.Error) as exc:
+        raise _fail(str(exc)) from exc
+
+
+@app.command()
+def ingest(
+    db: Path = DB_OPTION,
+    samples_csv: Optional[Path] = typer.Option(None, "--samples", help="Sample metadata CSV."),
+    methods_csv: Optional[Path] = typer.Option(None, "--methods", help="Analytical methods CSV with rank_priority."),
+    crms_csv: Optional[Path] = typer.Option(None, "--crms", help="Certified reference values CSV, in ppm."),
+    blanks_csv: Optional[Path] = typer.Option(None, "--blank-limits", help="Highest acceptable blank values CSV, in ppm."),
+    assays_csv: Optional[Path] = typer.Option(None, "--assays", help="Wide-format lab assay CSV."),
+    batch_id: Optional[str] = typer.Option(None, "--batch-id", help="Lab batch. Required with --assays."),
+    method_code: Optional[str] = typer.Option(None, "--method", help="Method code. Required with --assays."),
+    sample_id_col: str = typer.Option("SampleID", "--sample-id-col", help="Sample ID column in the assay CSV."),
+    normalize_ppm: bool = typer.Option(True, "--normalize-ppm/--keep-units", help="Store assays in ppm."),
+) -> None:
+    """Validate and load samples, methods, reference materials and lab assays."""
+    if not any((samples_csv, methods_csv, crms_csv, blanks_csv, assays_csv)):
+        raise _fail("Provide at least one of --samples, --methods, --crms, --blank-limits or --assays.")
+    if assays_csv and not (batch_id and method_code):
+        raise _fail("--assays needs --batch-id and --method, so results cannot overwrite another batch.")
+
+    with _open(db, must_exist=False) as store:
+        try:
+            for path, model, label, load in (
+                (samples_csv, Sample, "Samples", store.upsert_samples),
+                (methods_csv, AnalyticalMethod, "Methods", store.upsert_methods),
+                (crms_csv, CRMCertificate, "Reference values", store.upsert_certificates),
+                (blanks_csv, BlankLimit, "Blank limits", store.upsert_blank_limits),
+            ):
+                if path:
+                    items, errors = _read_models(path, model)
+                    _report(label, load(items))
+                    _show_errors(errors, "row(s)")
+
+            if assays_csv:
+                res = parse_lab_csv(assays_csv, batch_id, method_code, sample_id_col, normalize_ppm)
+                saved = store.upsert_assays(res.records)
+                _report("Assays", saved)
+                console.print(f"  {res.skipped_missing} missing, {res.repeats} repeat result(s) kept separately.")
+                if saved.changed:
+                    _warn(f"{saved.changed} stored assay(s) were replaced by different values.")
+                if res.missing_unit_columns:
+                    _warn(f"No unit in the header, so NOT loaded: {res.missing_unit_columns}")
+                if res.ignored_columns:
+                    _warn(f"Not assay columns, so ignored: {res.ignored_columns}")
+                _show_errors(res.errors, "assay cell(s)")
+        except (ValueError, OSError) as exc:
+            raise _fail(str(exc)) from exc
+
+
+@app.command()
+def qaqc(db: Path = DB_OPTION) -> None:
+    """Judge every CRM, blank and duplicate. Exits with code 2 if any fail."""
+    with _open(db) as store:
+        res = store.run_qaqc()
+    if res.empty:
+        _warn("No QA/QC results. Load samples with type crm, blank, duplicate or pulp_duplicate.")
+        return
+    table = Table("Batch", "Element", "Method", "Type", "Sample", "Expected", "Measured", "z", "Result")
+    ordered = res.assign(k=res["pass_flag"].map({False: 0, True: 2}).fillna(1)).sort_values("k", kind="stable")
+    for r in ordered.head(40).itertuples():
+        flag = "not judged" if pd.isna(r.pass_flag) else ("pass" if r.pass_flag else "[red]FAIL[/red]")
+        z = "" if pd.isna(r.z_score) else f"{r.z_score:.1f}"
+        table.add_row(r.batch_id, r.element, r.method_code or "", r.qaqc_type, r.sample_id or "",
+                      f"{r.expected_val:g}", f"{r.measured_val:g}", z, flag)
+    console.print(table)
+    failed = int(res["pass_flag"].eq(False).sum())
+    console.print(f"{len(res)} checks, {failed} failed.")
+    if failed:
+        raise typer.Exit(code=2)
+
+
+@app.command()
+def export(
+    output: Path = typer.Argument(..., help="Destination GeoParquet path."),
+    db: Path = DB_OPTION,
+    project_id: Optional[str] = typer.Option(None, "--project", help="Export a single project_id."),
+    exclude_below_dl: bool = typer.Option(False, "--exclude-below-dl", help="Leave below-detection values blank."),
+    failed_qaqc: str = typer.Option("warn", "--failed-qaqc", help="'warn' keeps assays from failed QA/QC, 'exclude' drops them."),
+    include_qc: bool = typer.Option(False, "--include-qc", help="Keep standards, blanks and duplicates in the output."),
+    allow_unranked: bool = typer.Option(False, "--allow-unranked", help="Let methods without a distinct rank compete, by code order."),
+) -> None:
+    """Export a GeoParquet feature table with a decisions file and an audit."""
+    with _open(db) as store:
+        try:
+            res = store.export_ml_geoparquet(
+                output, project_id, exclude_below_dl, include_qc, failed_qaqc, allow_unranked  # type: ignore[arg-type]
+            )
+        except ValueError as exc:
+            raise _fail(str(exc)) from exc
+    console.print(f"[green]✓[/green] {res.audit['samples']} samples -> {res.path}")
+    console.print(f"  Every choice is explained in {res.decisions_path.name}. Summary in {res.audit_path.name}.")
+    for w in res.warnings:
+        _warn(w)
+
+
+@app.command()
+def trace(
+    sample_id: str = typer.Argument(..., help="Sample to look up."),
+    element: Optional[str] = typer.Option(None, "--element", help="Limit to one element."),
+    db: Path = DB_OPTION,
+) -> None:
+    """Show every lab result behind a sample, exactly as the lab reported it."""
+    with _open(db) as store:
+        rows = store.trace(sample_id, element)
+    if rows.empty:
+        raise _fail(f"No assays for {sample_id}.")
+    table = Table(*rows.columns)
+    for r in rows.itertuples(index=False):
+        table.add_row(*["" if pd.isna(v) else str(v) for v in r])
+    console.print(table)
+
+
+@app.command()
+def transform(
+    input_parquet: Path = typer.Argument(..., help="GeoParquet file from `geochem-ml export`."),
+    output_parquet: Path = typer.Argument(..., help="Output GeoParquet file with CLR features."),
+    elements: str = typer.Option(..., "--elements", help="Comma-separated columns, e.g. 'Cu_ppm,Co_ppm,Fe_ppm'."),
+    dl_json: Optional[Path] = typer.Option(None, "--dl-json", help="Fallback detection limits, for tables without qualifier columns."),
+    method: str = typer.Option("multiplicative", "--method", help="'multiplicative' or 'simple'."),
+    dl_factor: float = typer.Option(0.65, "--dl-factor", help="Detection limit multiplier."),
+    missing: str = typer.Option("error", "--missing", help="Incomplete rows: 'error' or 'drop'."),
+    drop_original: bool = typer.Option(False, "--drop-original", help="Drop raw element columns."),
+) -> None:
+    """Replace below-detection values and add Centered Log-Ratio (CLR) features."""
+    if not input_parquet.exists():
+        raise _fail(f"Input file not found: {input_parquet}")
+    cols = [c.strip() for c in elements.split(",") if c.strip()]
+    gdf = gpd.read_parquet(input_parquet)
+    absent = [c for c in cols if c not in gdf]
+    if absent:
+        raise _fail(f"Columns not in {input_parquet.name}: {absent}")
+    limits = json.loads(dl_json.read_text(encoding="utf-8")) if dl_json else None
+    try:
+        filled = impute_censored(gdf, cols, limits, method=method, dl_factor=dl_factor)  # type: ignore[arg-type]
+        clr = centered_log_ratio(filled, cols, missing=missing)  # type: ignore[arg-type]
+    except ValueError as exc:
+        raise _fail(str(exc)) from exc
+
+    # Reported concentrations stay as reported. Only the CLR columns use replaced values.
+    clr[cols] = gdf.loc[clr.index, cols]
+    for c in cols:
+        if f"{c}_qual" in clr and (n := int((clr[f"{c}_qual"] == ">").sum())):
+            _warn(f"{c}: {n} over-range value(s) used at their reported minimum.")
+    if len(clr) < len(gdf):
+        _warn(f"Dropped {len(gdf) - len(clr)} incomplete row(s) of {len(gdf)}.")
+    if drop_original:
+        clr = clr.drop(columns=cols)
+    output_parquet.parent.mkdir(parents=True, exist_ok=True)
+    clr.reset_index(drop=True).to_parquet(output_parquet, write_covering_bbox="bbox" not in clr)
+    console.print(f"[green]✓[/green] {len(clr)} samples, {len(cols)} CLR features -> {output_parquet}")
+
+
+if __name__ == "__main__":
+    app()

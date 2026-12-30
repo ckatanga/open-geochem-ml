@@ -1,0 +1,4 @@
+method_code,lab_name,digestion_type,instrument,rank_priority,is_near_total
+SYN-4A,Synthetic Lab,4_acid,ICP-MS,10,true
+SYN-OG,Synthetic Lab,4_acid,ICP-OES,20,true
+SYN-AR,Synthetic Lab,aqua_regia,ICP-MS,50,false

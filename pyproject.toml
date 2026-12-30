@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-geochem-ml"
+version = "0.2.0"
+description = "Standardize geochemical assay data into ML-ready DuckDB and GeoParquet repositories."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "pydantic>=2.6.0",
+    "duckdb>=1.0.0",
+    "pandas>=2.2.0",
+    "numpy>=1.26.0",
+    "geopandas>=1.0.0",
+    "pyarrow>=15.0.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.4.0",
+]
+
+[project.scripts]
+geochem-ml = "geochem_cli:app"
+
+[tool.setuptools]
+py-modules = [
+    "geochem_assay_long",
+    "geochem_checks",
+    "geochem_cli",
+    "geochem_compositional",
+    "geochem_duckdb_store",
+    "geochem_generic_csv",
+    "geochem_methods",
+    "geochem_qaqc",
+    "geochem_resolve",
+    "geochem_sample_metadata",
+    "geochem_units",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501", "B008", "B905"]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]

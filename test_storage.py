@@ -1,0 +1,248 @@
+import json
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+
+from geochem_assay_long import AssayRaw
+from geochem_methods import AnalyticalMethod
+from geochem_qaqc import BlankLimit, CRMCertificate
+from geochem_sample_metadata import Sample
+from geochem_duckdb_store import GeochemStore
+
+RANKS = {"MS61": (10, True), "OG62": (20, True), "MS41": (50, False)}
+
+
+def sample(sid: str, **kw) -> Sample:
+    base = dict(sample_id=sid, project_id="CB", sample_type="soil", latitude=-12.8124, longitude=28.2132)
+    return Sample(**{**base, **kw})
+
+
+def assay(sid: str, text: str, method: str = "MS61", element: str = "Cu", batch: str = "B1", rep: int = 1, unit: str = "ppm") -> AssayRaw:
+    qual = text[0] if text[0] in "<>" else "="
+    value = float(text.lstrip("<>"))
+    return AssayRaw(
+        assay_id=f"{batch}|{sid}|{element}|{method}|{rep}", sample_id=sid, batch_id=batch, method_code=method,
+        element=element, raw_value=text, numeric_value=value, qualifier=qual, unit=unit, repeat_no=rep,
+    )
+
+
+def method(code: str, rank: int | None = None) -> AnalyticalMethod:
+    default, total = RANKS[code]
+    return AnalyticalMethod(
+        method_code=code, lab_name="ALS", digestion_type="4_acid" if total else "aqua_regia",
+        instrument="ICP-MS", rank_priority=rank or default, is_near_total=total,
+    )
+
+
+@pytest.fixture
+def store(tmp_path):
+    with GeochemStore(tmp_path / "t.duckdb") as s:
+        s.upsert_methods([method(m) for m in RANKS])
+        yield s
+
+
+def export(store, tmp_path, **kw):
+    res = store.export_ml_geoparquet(tmp_path / "f.parquet", **kw)
+    return gpd.read_parquet(res.path).set_index("sample_id"), res
+
+
+# 1. Export works with and without a project filter
+@pytest.mark.parametrize("project", ["CB", None])
+def test_export_with_and_without_project_filter(store, tmp_path, project) -> None:
+    store.upsert_samples([sample("S1"), sample("X1", project_id="OTHER")])
+    store.upsert_assays([assay("S1", "420"), assay("X1", "5")])
+    gdf, _ = export(store, tmp_path, project_id=project)
+    assert set(gdf.index) == ({"S1"} if project else {"S1", "X1"})
+    assert gdf.crs.to_epsg() == 4326
+    assert (gdf.geometry["S1"].x, gdf.geometry["S1"].y) == (28.2132, -12.8124)
+
+
+def test_project_filter_is_not_sql(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "420")])
+    with pytest.raises(ValueError, match="Nothing to export"):
+        export(store, tmp_path, project_id="x' OR '1'='1")
+
+
+# 2. Over-range and below-detection values give way to a method that measured them
+def test_over_range_uses_ore_grade_method(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([assay("S1", ">10000"), assay("S1", "4.75", "OG62", batch="B2", unit="wt%"), assay("S2", ">10000")])
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["S1", "Cu_ppm"] == 47500
+    assert gdf.loc["S1", "Cu_ppm_qual"] == "="
+    assert gdf.loc["S2", "Cu_ppm_qual"] == ">"
+    assert any("over-range" in w for w in res.warnings)
+
+
+def test_below_detection_uses_more_sensitive_method(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "<5"), assay("S1", "2.1", "MS41", batch="B2")])
+    assert export(store, tmp_path)[0].loc["S1", "Cu_ppm"] == 2.1
+
+
+def test_contradictory_methods_are_flagged_not_hidden(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", ">10000"), assay("S1", "300", "MS41", batch="B2")])
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["S1", "Cu_ppm_qual"] == ">"
+    assert any("contradictory" in w for w in res.warnings)
+
+
+# 3. Method ranking
+def test_priority_wins_regardless_of_load_order(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "250", "MS41")])
+    store.upsert_assays([assay("S1", "420", "MS61", batch="B2")])
+    assert export(store, tmp_path)[0].loc["S1", "Cu_ppm"] == 420
+
+
+def test_unranked_or_tied_methods_stop_the_export(tmp_path) -> None:
+    with GeochemStore(tmp_path / "u.duckdb") as s:
+        s.upsert_samples([sample("S1")])
+        s.upsert_assays([assay("S1", "250", "MS41"), assay("S1", "420", "MS61")])
+        with pytest.raises(ValueError, match="no rank"):
+            s.export_ml_geoparquet(tmp_path / "u.parquet")
+        s.upsert_methods([method("MS41", 10), method("MS61", 10)])
+        with pytest.raises(ValueError, match="equal ranks"):
+            s.export_ml_geoparquet(tmp_path / "u.parquet")
+        s.export_ml_geoparquet(tmp_path / "u.parquet", allow_unranked=True)
+
+
+# 4. QA/QC
+def qc_setup(store) -> None:
+    store.upsert_samples([
+        sample("S1"), sample("S2"),
+        sample("STD", sample_type="crm", crm_id="C1", latitude=None, longitude=None),
+        sample("BLK", sample_type="blank", latitude=None, longitude=None),
+        sample("DUP", sample_type="duplicate", parent_sample_id="S1", latitude=None, longitude=None),
+    ])
+    store.upsert_certificates([CRMCertificate(crm_id="C1", element="Cu", certified_ppm=780, sd_ppm=25)])
+    store.upsert_assays([
+        assay("S1", "400"), assay("DUP", "410"), assay("STD", "790"), assay("BLK", "<1"),
+        assay("S2", "300", batch="B2"), assay("BLK", "500", batch="B2"),
+    ])
+
+
+def test_qc_samples_are_judged_and_kept_out_of_features(store, tmp_path) -> None:
+    qc_setup(store)
+    res = store.run_qaqc().set_index(["batch_id", "qaqc_type"])["pass_flag"]
+    assert res["B1", "crm"] and res["B1", "blank"] and res["B1", "field_duplicate"]
+    assert not res["B2", "blank"]
+    gdf, out = export(store, tmp_path)
+    assert set(gdf.index) == {"S1", "S2"}
+    assert any("failed QA/QC" in w for w in out.warnings)
+
+
+def test_contaminated_blank_without_any_known_limit(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("BLK", sample_type="blank", latitude=None, longitude=None)])
+    store.upsert_assays([assay("S1", "400"), assay("BLK", "500")])
+    assert any("could not be judged" in w for w in export(store, tmp_path)[1].warnings)
+    store.upsert_blank_limits([BlankLimit(element="Cu", max_ppm=10)])
+    assert not store.run_qaqc()["pass_flag"][0]
+
+
+def test_failed_batches_can_be_excluded(store, tmp_path) -> None:
+    qc_setup(store)
+    assert set(export(store, tmp_path, failed_qaqc="exclude")[0].index) == {"S1"}
+
+
+def test_batches_without_qaqc_are_reported(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "1")])
+    assert any("no usable QA/QC" in w for w in export(store, tmp_path)[1].warnings)
+
+
+# 6. Detection limits travel with each value
+def test_detection_limits_survive_export(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([assay("S1", "<0.05", element="Au"), assay("S2", "<0.005", element="Au", batch="B2")])
+    gdf, _ = export(store, tmp_path)
+    assert gdf["Au_ppm_qual"].tolist() == ["<", "<"]
+    assert gdf.loc["S1", "Au_ppm_dl"] == 0.05
+    assert gdf.loc["S2", "Au_ppm_dl"] == 0.005
+
+
+# 7. Nothing disappears silently
+def test_repeats_are_stored_and_averaged(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    assert store.upsert_assays([assay("S1", "400"), assay("S1", "900", rep=2)]).new == 2
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["S1", "Cu_ppm"] == 650
+    assert "combined 2 repeats" in pd.read_csv(res.decisions_path).loc[0, "reason"]
+
+
+def test_reload_is_idempotent_and_changes_are_counted(store) -> None:
+    store.upsert_assays([assay("S1", "400")])
+    again = store.upsert_assays([assay("S1", "400")])
+    assert (again.new, again.changed, again.unchanged) == (0, 0, 1)
+    assert store.upsert_assays([assay("S1", "500")]).changed == 1
+
+
+def test_orphan_assays_are_reported(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", "1"), assay("GHOST", "2")])
+    assert any("GHOST" in w for w in export(store, tmp_path)[1].warnings)
+
+
+def test_duplicate_keys_in_one_load_are_rejected(store) -> None:
+    with pytest.raises(ValueError, match="Duplicate keys"):
+        store.upsert_samples([sample("S1"), sample("S1")])
+
+
+# Smaller points
+def test_validation_group_and_spatial_layout(store, tmp_path) -> None:
+    store.upsert_samples([
+        sample("D1", sample_type="drill_core", hole_id="H1", from_m=0, to_m=2),
+        sample("D2", sample_type="drill_core", hole_id="H1", from_m=2, to_m=4), sample("S1"),
+    ])
+    store.upsert_assays([assay(s, "5") for s in ("D1", "D2", "S1")])
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["D1", "cv_group"] == gdf.loc["D2", "cv_group"] == "H1"
+    assert gdf.loc["S1", "cv_group"].startswith("cell_")
+    assert "bbox" in gdf.columns or "covering" in str(__import__("pyarrow.parquet").parquet.read_schema(res.path).metadata)
+    assert len(gpd.read_parquet(res.path, bbox=(28, -13, 29, -12))) == 3
+    assert gpd.read_parquet(res.path, bbox=(0, 0, 1, 1)).empty
+
+
+def test_mixed_units_share_one_column(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([assay("S1", "0.5", unit="wt%"), assay("S2", "5000000", unit="ppb")])
+    gdf, _ = export(store, tmp_path)
+    assert gdf["Cu_ppm"].tolist() == [5000, 5000]
+
+
+def test_partial_and_total_digests_warn(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("S2")])
+    store.upsert_assays([assay("S1", "5"), assay("S2", "5", "MS41", batch="B2")])
+    assert any("Partial and near-total" in w for w in export(store, tmp_path)[1].warnings)
+
+
+def test_trace_and_audit(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    store.upsert_assays([assay("S1", ">10000"), assay("S1", "4.75", "OG62", batch="B2", unit="wt%")])
+    assert store.trace("S1", "Cu")["raw_value"].tolist() == [">10000", "4.75"]
+    audit = json.loads(export(store, tmp_path)[1].audit_path.read_text())
+    assert audit["methods_used"] == {"Cu": {"OG62": 1}}
+
+
+def test_old_database_is_refused(tmp_path) -> None:
+    import duckdb
+
+    path = tmp_path / "old.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE assays_raw (assay_id VARCHAR)")
+    with pytest.raises(RuntimeError, match="version 0.1"):
+        GeochemStore(path)
+
+
+def test_twenty_thousand_assays_load_quickly(store) -> None:
+    import time
+
+    items = [assay(f"S{i}", "1", element=e) for i in range(2500) for e in ("Cu", "Co", "Fe", "Ni", "Zn", "Pb", "As", "Au")]
+    start = time.perf_counter()
+    assert store.upsert_assays(items).new == 20000
+    assert time.perf_counter() - start < 15
+    assert np.isclose(store.con.execute("SELECT sum(numeric_value) FROM assays_raw").fetchone()[0], 20000)

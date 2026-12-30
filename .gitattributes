@@ -1,0 +1,8 @@
+# Stable bytes on Windows, Linux and macOS.
+* text=auto eol=lf
+*.xlsx binary
+*.gz binary
+*.zip binary
+*.png binary
+*.parquet binary
+*.duckdb binary

@@ -1,0 +1,29 @@
+sample_id,true_ppm,capped_ppm,value_ppm,method_code,batch_id,reason
+SYN_0151,10159.34,9671.00,9671.00,SYN-4A,JOB2,only result
+SYN_0231,10894.96,10000.00,10970.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0074,11529.53,10000.00,11450.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0131,12265.86,10000.00,12410.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0150,12333.92,10000.00,12240.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0209,12729.43,10000.00,12730.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0072,14145.14,10000.00,13990.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0012,15490.93,10000.00,15320.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0090,15982.15,10000.00,15740.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0210,16234.61,10000.00,16170.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0089,16359.54,10000.00,16330.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0073,17298.29,10000.00,17190.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0013,17876.00,10000.00,18060.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0052,18612.96,10000.00,18590.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0130,18754.21,10000.00,18980.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0232,20167.37,10000.00,20140.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0031,21030.02,10000.00,20830.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0230,21256.30,10000.00,21030.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0208,24748.80,10000.00,24910.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0173,26643.66,10000.00,26960.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0129,27992.93,10000.00,28030.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0110,28237.67,10000.00,27810.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0189,30573.01,10000.00,30170.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0149,30606.78,10000.00,30840.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0108,31228.69,10000.00,31690.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0091,33564.19,10000.00,33260.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0174,37257.70,10000.00,37110.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
+SYN_0191,60018.71,10000.00,59820.00,SYN-OG,JOB3,SYN-4A was over-range; used a method that measured it
