@@ -1,6 +1,6 @@
 # Public data to test with
 
-None of these has been run through the tool yet. Check each licence and file before use.
+None of these has been run through the tool yet. Check each licence and file before use. The Luswishi Dome test is planned in [real-data-test.md](real-data-test.md).
 
 | Source | What it offers | Good for | Watch for |
 |---|---|---|---|
