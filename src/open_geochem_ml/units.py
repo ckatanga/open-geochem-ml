@@ -31,7 +31,7 @@ ELEMENTS = frozenset(
 )
 OXIDES = (
     "SiO2 TiO2 Al2O3 Fe2O3 FeO MnO MgO CaO Na2O K2O P2O5 Cr2O3 V2O5 BaO SrO ZrO2 NiO CuO "
-    "ZnO Li2O SO3 WO3 Nb2O5 Ta2O5 SnO2 CO2 H2O LOI"
+    "Co3O4 Fe2O3T ZnO Li2O SO3 WO3 Nb2O5 Ta2O5 SnO2 CO2 H2O LOI"
 ).split()
 _CANONICAL = {name.upper(): name for name in [*OXIDES, *ELEMENTS]}
 
@@ -72,6 +72,8 @@ def parse_header(header: str) -> tuple[str, ConcentrationUnit | None, str | None
     text = header.strip()
     match = _UNIT_TAIL.match(text)
     head, unit = (match["head"], parse_unit(match["unit"])) if match else (text, None)
+    # Total iron expressed as Fe2O3 has a distinct analytical basis.
+    head = re.sub(r"Fe2O3\(T\)$", "Fe2O3T", head, flags=re.I)
     parts = [p for p in re.split(r"[\s_()\[\]]+", head) if p]
     if not parts:
         return None

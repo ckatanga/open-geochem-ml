@@ -7,6 +7,7 @@ class DigestionType(str, Enum):
     FOUR_ACID = "4_acid"
     AQUA_REGIA = "aqua_regia"
     FIRE_ASSAY = "fire_assay"
+    FUSION = "fusion"  # Flux unspecified in the report
     LITHIUM_BORATE_FUSION = "lithium_borate_fusion"
     SODIUM_PEROXIDE_FUSION = "sodium_peroxide_fusion"
     LEACH = "partial_leach"
@@ -19,6 +20,7 @@ class InstrumentType(str, Enum):
     AAS = "AAS"
     XRF = "XRF"
     PXRF = "pXRF"
+    TITRATION = "Titration"
     GRAVIMETRIC = "Gravimetric"
 
 
