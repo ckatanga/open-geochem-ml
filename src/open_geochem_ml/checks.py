@@ -1,8 +1,8 @@
-"""Judge the QC samples that sit inside each lab batch."""
+"""Judge the QC samples that sit inside each lab batch, then the batch itself."""
 
 import pandas as pd
 
-from open_geochem_ml.qaqc import QAQCBatch, QAQCType
+from open_geochem_ml.qaqc import MIN_DUPLICATE_PAIRS, REQUIRED_SHARE, QAQCBatch, QAQCType
 from open_geochem_ml.sample_metadata import SampleType
 
 DUPLICATE_KIND = {
@@ -73,3 +73,36 @@ def evaluate(
                 result.pass_flag = True if same else None
         out.append(result)
     return out
+
+
+STATUS_KEYS = ["batch_id", "element", "method_code"]
+DUPLICATE_TYPES = [kind.value for kind in DUPLICATE_KIND.values()]
+
+
+def batch_status(qaqc: pd.DataFrame) -> pd.DataFrame:
+    """
+    One verdict per batch, element and method: 'passed', 'failed' or 'not_checked'.
+
+    A failed standard or blank fails the batch. Duplicates fail it only as a set: at least
+    MIN_DUPLICATE_PAIRS judged pairs of one type, with fewer than REQUIRED_SHARE passing.
+    The same rule is used by the precision report. Failed pairs in smaller sets are counted in
+    'duplicates_to_review', because a handful of pairs cannot show that a batch is imprecise.
+    """
+    rows = []
+    for key, group in qaqc.groupby(STATUS_KEYS, sort=True):
+        judged = group[group["pass_flag"].notna()]
+        is_dup = judged["qaqc_type"].isin(DUPLICATE_TYPES)
+        reasons = [
+            f"{kind} failed" for kind in ("crm", "blank")
+            if (judged.loc[judged["qaqc_type"] == kind, "pass_flag"].eq(False)).any()
+        ]
+        review = 0
+        for kind, pairs in judged[is_dup].groupby("qaqc_type"):
+            share = float(pairs["pass_flag"].astype(bool).mean())
+            if len(pairs) >= MIN_DUPLICATE_PAIRS and share < REQUIRED_SHARE:
+                reasons.append(f"{share:.0%} of {len(pairs)} {kind} pairs within limits")
+            else:
+                review += int(pairs["pass_flag"].eq(False).sum())
+        status = "failed" if reasons else ("passed" if len(judged) else "not_checked")
+        rows.append([*key, status, "; ".join(reasons), review])
+    return pd.DataFrame(rows, columns=[*STATUS_KEYS, "status", "reason", "duplicates_to_review"])

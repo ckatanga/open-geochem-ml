@@ -7,8 +7,10 @@ from open_geochem_ml.units import TO_PPM_FACTORS
 
 DECISION_COLUMNS = [
     "sample_id", "element", "value_ppm", "qualifier", "dl_ppm", "method_code", "batch_id",
-    "raw_value", "raw_unit", "n_results", "reason",
+    "raw_value", "raw_unit", "n_results", "qaqc", "reason",
 ]
+# Repeats more than this factor apart across a range limit are a contradiction, not noise.
+STRADDLE_FACTOR = 2.0
 
 
 def to_ppm(assays: pd.DataFrame) -> pd.DataFrame:
@@ -19,38 +21,94 @@ def to_ppm(assays: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def apply_qaqc(
+    assays: pd.DataFrame, methods: pd.DataFrame, failed_qaqc: str = "warn"
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """
+    Deal with results from failed batches before any value is chosen. Assays need a 'qaqc'
+    column holding 'passed', 'failed' or 'not_checked'.
+
+    1. A failed result is dropped when the same method has another result for that sample and
+       element from a batch that did not fail. A re-assay replaces a failure; they are never averaged.
+    2. With failed_qaqc='exclude' the remaining failed results are dropped too. Results from
+       lower-ranked methods are then withheld for those samples. Laboratories order follow-up
+       assays for selected grades, usually the highest, so keeping only the follow-ups would
+       leave a batch represented by its richest samples.
+
+    Returns the usable assays and a count of what was removed for each reason.
+    """
+    counts = {"replaced": 0, "excluded": 0, "withheld": 0}
+    failed = assays["qaqc"] == "failed"
+    if not failed.any():
+        return assays, counts
+    same_method = [assays[k] for k in ("sample_id", "element", "method_code")]
+    replaced = failed & (~failed).groupby(same_method).transform("any")
+    counts["replaced"] = int(replaced.sum())
+    out, failed = assays[~replaced], failed[~replaced]
+    if failed_qaqc != "exclude" or not failed.any():
+        return out, counts
+
+    rank = out["method_code"].map(methods.set_index("method_code")["rank_priority"]).astype(float)
+    best_failed = rank.fillna(-np.inf).where(failed).groupby([out["sample_id"], out["element"]]).transform("min")
+    # NaN means no failure for that sample and element. An unranked method never outranks one.
+    withheld = ~failed & best_failed.notna() & ~(rank < best_failed)
+    counts["excluded"], counts["withheld"] = int(failed.sum()), int(withheld.sum())
+    return out[~failed & ~withheld], counts
+
+
+def _joined(values: pd.Series) -> str:
+    return "+".join(dict.fromkeys(values))
+
+
+def _worst(values: pd.Series) -> str:
+    return next(s for s in ("failed", "not_checked", "passed") if (values == s).any())
+
+
 def merge_repeats(assays: pd.DataFrame) -> pd.DataFrame:
     """
-    Average uncensored results from the same method. If a method has both censored and
-    uncensored results, keep the uncensored ones and say so.
+    Combine results from the same method into one.
+
+    - All uncensored: the mean.
+    - Uncensored and '<': the mean of the uncensored results, with a note.
+    - Uncensored and '>': the true mean is at least the mean with each '>' counted at its limit,
+      so the result is that lower bound, still marked '>'. A method that measured the grade can
+      then take over. Averaging only the uncensored repeats would hide the over-range evidence.
+    - Results on both sides of the range, or far apart across a limit, are marked CONFLICT.
     """
     keys = ["sample_id", "element", "method_code"]
     out = assays.sort_values([*keys, "batch_id", "repeat_no"], kind="stable").reset_index(drop=True)
-    exact = out["qualifier"] == "="
-    group = [out[k] for k in keys]
-    out["n_results"] = out.groupby(keys)["value_ppm"].transform("size")
-    has_exact = exact.groupby(group).transform("any")
-    all_exact = exact.groupby(group).transform("all")
-    out["reason"] = np.where(
-        out["n_results"] == 1, "",
-        np.where(
-            has_exact & ~all_exact, "mean of uncensored repeats, censored repeats set aside",
-            "combined " + out["n_results"].astype(str) + " repeats",
-        ),
-    )
-    # Mixed '<' and '>' repeats contradict each other, so keep them visible.
-    kinds = out.groupby(keys)["qualifier"].transform("nunique")
-    out.loc[~has_exact & (kinds > 1), "reason"] = "CONFLICT: repeats are both above and below range"
-
-    out = out[exact | ~has_exact].copy()
-    grouped = out.groupby(keys)["value_ppm"]
-    # Censored repeats: the lowest '<' and the highest '>' carry the most information.
-    combined = grouped.transform("mean").where(
-        out["qualifier"] == "=",
-        grouped.transform("min").where(out["qualifier"] == "<", grouped.transform("max")),
-    )
-    out["value_ppm"] = combined.where(out["n_results"] > 1, out["value_ppm"])
-    return out.drop_duplicates(keys, keep="first")
+    if "qaqc" not in out:
+        out["qaqc"] = "not_checked"
+    sizes = out.groupby(keys)["value_ppm"].transform("size")
+    out["n_results"], out["reason"] = sizes, ""
+    single = out[sizes == 1]
+    merged = []
+    for _, g in out[sizes > 1].groupby(keys, sort=False):
+        row = g.iloc[[0]].copy()
+        q, v = g["qualifier"], g["value_ppm"]
+        exact, low, high = v[q == "="], v[q == "<"], v[q == ">"]
+        kind, value, reason = "=", exact.mean(), f"combined {len(g)} repeats"
+        if len(high) and len(low):
+            kind, value = ">", high.max()
+            reason = "CONFLICT: repeats are both above and below range"
+        elif len(high) and len(exact):
+            kind, value = ">", v.mean()
+            reason = "repeats straddle the upper limit, kept as a lower bound"
+            if exact.min() * STRADDLE_FACTOR < high.max():
+                reason = "CONFLICT: a repeat is far below an over-range repeat"
+        elif len(low) and len(exact):
+            reason = "mean of uncensored repeats, censored repeats set aside"
+            if exact.max() > STRADDLE_FACTOR * low.max():
+                reason = "CONFLICT: a repeat is far above a below-detection repeat"
+        elif len(high):
+            kind, value = ">", high.max()
+        elif len(low):
+            kind, value = "<", low.min()
+        row["qualifier"], row["value_ppm"], row["reason"] = kind, value, reason
+        row["batch_id"], row["qaqc"] = _joined(g["batch_id"]), _worst(g["qaqc"])
+        row["raw_value"], row["raw_unit"] = "; ".join(g["raw_value"]), _joined(g["raw_unit"])
+        merged.append(row)
+    return pd.concat([single, *merged]).reset_index(drop=True) if merged else single.reset_index(drop=True)
 
 
 def _pick(group: pd.DataFrame) -> tuple[int, str]:

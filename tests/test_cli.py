@@ -45,7 +45,7 @@ def test_precision_reports_small_duplicate_sets_without_judging(tmp_path: Path) 
     load(db)
     res = run(app, ["precision", "--db", str(db), "--element", "Cu"])
     assert res.exit_code == 0, res.output
-    assert "2 pairs" in res.output and "0 failed" in res.output
+    assert "4 pairs" in res.output and "0 failed" in res.output
     assert run(app, ["precision", "--db", str(db), "--edges", "a,b"]).exit_code == 1
 
 
@@ -61,3 +61,22 @@ def test_lost_columns_are_announced(tmp_path: Path) -> None:
     res = run(app, ["ingest", "--db", str(tmp_path / "x.duckdb"), "--assays", str(lab), "--batch-id", "B", "--method", "M"])
     assert res.exit_code == 0
     assert "NOT loaded" in res.output and "Depth_m" in res.output
+
+
+def test_soluble_and_total_copper_cannot_share_a_clr(tmp_path: Path) -> None:
+    fake = tmp_path / "f.parquet"
+    fake.write_text("x")
+    res = run(app, ["transform", str(fake), str(tmp_path / "o.parquet"), "--elements", "Cu_ppm,CuAS_ppm"])
+    assert res.exit_code == 1 and "twice" in res.output
+
+
+def test_excluding_the_failed_demo_batch_does_not_enrich_it(tmp_path: Path) -> None:
+    """JOB2 failed. Keeping only its ore-grade follow-ups raised the mean of those holes sevenfold."""
+    db, feats = tmp_path / "d.duckdb", tmp_path / "f.parquet"
+    load(db)
+    res = run(app, ["export", str(feats), "--db", str(db), "--failed-qaqc", "exclude"])
+    assert res.exit_code == 0 and "withheld" in res.output
+    got = gpd.read_parquet(feats)
+    job2 = got["hole_id"] > "SYN06"
+    assert got.loc[job2, "Cu_ppm"].isna().all()
+    assert got.loc[~job2, "Cu_ppm"].notna().all()

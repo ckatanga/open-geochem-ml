@@ -20,6 +20,9 @@ MAX_RELATIVE_DIFFERENCE = {QAQCType.FIELD_DUPLICATE: 0.30, QAQCType.PULP_DUPLICA
 # Near the detection limit a lab cannot tell 2 ppm from 4 ppm, so a flat relative limit fails
 # good pairs there. Duplicates may also differ by this many detection limits, when one is known.
 DUPLICATE_DL_ALLOWANCE = 2.0
+# Duplicates are judged as a set. One poor pair says more about the rock than about the batch.
+REQUIRED_SHARE = 0.90
+MIN_DUPLICATE_PAIRS = 10
 
 
 class CRMCertificate(BaseModel):

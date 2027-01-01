@@ -5,32 +5,36 @@
 ## Use your own data
 
 ```bash
-geochem-ml ingest --db my.duckdb --samples samples.csv --methods methods.csv --crms crms.csv --blank-limits blank_limits.csv
+geochem-ml ingest --db my.duckdb --samples samples.csv --methods methods.csv --crms crms.csv --blank-limits blank_limits.csv --surveys surveys.csv
 geochem-ml ingest --db my.duckdb --assays lab.csv --batch-id JOB_001 --method ME-MS61
 geochem-ml qaqc --db my.duckdb
 geochem-ml precision --db my.duckdb --element Cu --edges 100,1000,10000
 geochem-ml export features.parquet --db my.duckdb --project MY_PROJECT
 geochem-ml transform features.parquet features_clr.parquet --elements "Cu_ppm,Co_ppm,Fe_ppm" --missing drop
+geochem-ml model features.parquet --target Cu_ppm --cutoff 5000
 geochem-ml trace SAMPLE_001 --element Cu --db my.duckdb
 ```
 
-Use the headers in [samples.csv](../examples/synthetic/samples.csv), [methods.csv](../examples/synthetic/methods.csv) and [the assay example](../examples/synthetic/JOB1_four_acid.csv). For tables copied from papers or data repositories, run [the table inspector](../examples/inspect_lab_table.py) first. `qaqc` exits with code 2 if any check fails, so it can stop a script.
+Use the headers in [samples.csv](../examples/synthetic/samples.csv), [methods.csv](../examples/synthetic/methods.csv) and [the assay example](../examples/synthetic/JOB1_four_acid.csv). For tables copied from papers or data repositories, run [the table inspector](../examples/inspect_lab_table.py) first. `qaqc` exits with code 2 if any batch fails, so it can stop a script.
 
-Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS61_Cu_ppm` and `Au-AA23 Au ppm`. A method in the header overrides `--method`. Columns that are not loaded are always listed.
+`surveys.csv` needs `hole_id`, `depth_m`, `azimuth_deg` and `dip_deg`. Dip is negative downwards, so a vertical hole is -90. Sample IDs must be unique across the database; loading one under a second project is refused. Hole IDs must be unique too, and that is not checked.
+
+Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS61_Cu_ppm`, `Cu_ME-ICP61_ppm` and `Au-AA23 Au ppm`. `TCu_%` is total copper and is stored as `Cu`. `ASCu_%` is acid-soluble copper and is stored as `CuAS`. A method in the header overrides `--method`. Columns that are not loaded are always listed.
 
 ## How a value is chosen
 
-1. Uncensored repeats from the same method are averaged.
-2. The method with the lowest `rank_priority` wins.
-3. If that result is over-range (`>10000`) or below detection (`<5`), a lower-ranked method takes over when it measured a consistent value.
-4. Inspect `CONFLICT` flags when an exact result contradicts a preferred censored result. These checks do not cover every possible contradiction between certificates.
-5. If competing methods have no distinct rank, the export stops.
+1. A result from a failed batch gives way to a re-assay by the same method. They are never averaged.
+2. Uncensored repeats from the same method are averaged. Repeats that straddle the upper limit (`9950` and `>10000`) stay a lower bound.
+3. The method with the lowest `rank_priority` wins.
+4. If that result is over-range (`>10000`) or below detection (`<5`), a lower-ranked method takes over when it measured a consistent value.
+5. Inspect `CONFLICT` flags when an exact result contradicts a preferred censored result. These checks do not cover every possible contradiction between certificates.
+6. If competing methods have no distinct rank, the export stops.
 
 ## What the export writes
 
 | File | Contents |
 |---|---|
-| `features.parquet` | One row per sample. Each element has `Cu_ppm`, `Cu_ppm_qual` (`=`, `<` or `>`) and `Cu_ppm_dl` |
+| `features.parquet` | One row per sample. Each element has `Cu_ppm`, `Cu_ppm_qual` (`=`, `<` or `>`), `Cu_ppm_dl` and `Cu_ppm_qaqc` (`passed`, `failed` or `not_checked`). Drill intervals have `mid_elev_m` |
 | `features.decisions.csv` | The chosen lab result, method, batch and reason for every value |
 | `features.audit.json` | Coverage, methods used, QA/QC totals and warnings |
 
@@ -60,21 +64,29 @@ The detection limit is the lowest `<` value seen for that method and element. Wh
 
 The command exits with code 2 if a judged bin fails. The 2 SD rule flags single results; it does not yet apply rules on consecutive standards, because analysis order is not recorded.
 
-These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table. Assays from a failed batch, method and element are kept with a warning, or removed with `--failed-qaqc exclude`.
+These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table.
+
+A failed standard or blank fails the batch for that element and method. Duplicates fail it only as a set of at least 10 pairs of one type with fewer than 90% passing, the same rule as `precision`. Smaller sets are listed for review.
+
+Assays from a failed batch are kept with a warning, or removed with `--failed-qaqc exclude`. Exclusion also withholds results from lower-ranked methods for those samples. Follow-ups are ordered for selected grades, so keeping only them would bias the batch. If some samples were re-assayed and others were not, the export warns that the remainder may be biased.
 
 ## Transforms
 
 Below-detection values are replaced using each sample's own limit. CLR needs the same elements in every row, so incomplete rows stop the run unless you choose `--missing drop`. Reported concentrations are left untouched. Only the `_clr` columns use replaced values.
 
+## Baseline model
+
+`geochem-ml model` ranks intervals by their chance of reaching the cutoff. It uses position and the grades of nearby training holes, and compares itself with inverse distance. Scores are given for held-out holes (infill drilling) and held-out blocks (step-out drilling). The random split is printed only to show leakage. It needs `pip install -e ".[ml]"`.
+
 ## Limits
 
-- Drill samples share the collar location. There is no downhole survey correction, so deviated holes are misplaced at depth.
+- Holes without a downhole survey are treated as vertical. Azimuths are taken as true north.
 - Coordinates must already be WGS84 latitude and longitude.
 - Oxides and elements (`Fe2O3`, `Fe`) stay as separate columns.
 - Remaining over-range values are minimums. They are flagged, not estimated.
 - Databases from version 0.1 must be rebuilt from the original lab files.
 
-More: [public data to test with](public-data.md), [the real-data test plan](real-data-test.md) and [what a geologist should check](trust-checklist.md).
+More: [public data to test with](public-data.md), [real-data results](real-data-results.md) and [what a geologist should check](trust-checklist.md).
 
 ## Tests
 

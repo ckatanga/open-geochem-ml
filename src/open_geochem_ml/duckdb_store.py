@@ -11,14 +11,17 @@ from pydantic import BaseModel
 
 from open_geochem_ml import precision
 from open_geochem_ml.assay_long import AssayRaw
-from open_geochem_ml.checks import evaluate
+from open_geochem_ml.checks import STATUS_KEYS, batch_status, evaluate
+from open_geochem_ml.desurvey import Survey, place_intervals
 from open_geochem_ml.methods import AnalyticalMethod
 from open_geochem_ml.qaqc import BlankLimit, CRMCertificate, QAQCBatch
-from open_geochem_ml.resolve import resolve, to_ppm
+from open_geochem_ml.resolve import apply_qaqc, resolve, to_ppm
 from open_geochem_ml.sample_metadata import QC_SAMPLE_TYPES, Sample
+from open_geochem_ml.units import ACID_SOLUBLE
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}
+MAX_SOLUBLE_RATIO = 1.05  # allows for assay noise
 GRID_DEGREES = 0.01  # about 1.1 km, used to group surface samples for validation
 
 # table -> (model, primary key columns)
@@ -28,6 +31,7 @@ TABLES: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {
     "assays_raw": (AssayRaw, ("assay_id",)),
     "crm_certificates": (CRMCertificate, ("crm_id", "element", "method_code")),
     "blank_limits": (BlankLimit, ("element", "method_code")),
+    "surveys": (Survey, ("hole_id", "depth_m")),
 }
 
 SCHEMA_SQL = """
@@ -58,6 +62,10 @@ SCHEMA_SQL = """
     CREATE TABLE IF NOT EXISTS blank_limits (
         element VARCHAR NOT NULL, max_ppm DOUBLE NOT NULL,
         method_code VARCHAR NOT NULL, PRIMARY KEY (element, method_code)
+    );
+    CREATE TABLE IF NOT EXISTS surveys (
+        hole_id VARCHAR NOT NULL, depth_m DOUBLE NOT NULL, azimuth_deg DOUBLE NOT NULL,
+        dip_deg DOUBLE NOT NULL, method VARCHAR, PRIMARY KEY (hole_id, depth_m)
     );
     CREATE TABLE IF NOT EXISTS qaqc_results (
         batch_id VARCHAR NOT NULL, lab_job_id VARCHAR NOT NULL, qaqc_type VARCHAR NOT NULL,
@@ -156,7 +164,19 @@ class GeochemStore:
         return UpsertResult(len(frame) - matched, changed, matched - changed)
 
     def upsert_samples(self, samples: Iterable[Sample]) -> UpsertResult:
+        """Sample IDs are unique across the database, so an ID cannot move to another project."""
+        samples = list(samples)
+        owner = dict(self.con.execute("SELECT sample_id, project_id FROM samples").fetchall())
+        clash = [s.sample_id for s in samples if owner.get(s.sample_id, s.project_id) != s.project_id]
+        if clash:
+            raise ValueError(
+                f"{len(clash)} sample ID(s) already belong to another project, e.g. {clash[:3]}. Nothing was "
+                "loaded. Add a project prefix to the IDs, or use one database per project."
+            )
         return self._upsert("samples", samples)
+
+    def upsert_surveys(self, surveys: Iterable[Survey]) -> UpsertResult:
+        return self._upsert("surveys", surveys)
 
     def upsert_assays(self, assays: Iterable[AssayRaw]) -> UpsertResult:
         return self._upsert("assays_raw", assays)
@@ -223,8 +243,9 @@ class GeochemStore:
         warnings: list[str] = []
         qaqc = self.run_qaqc()
 
+        # A fixed order, so that two exports of the same database are identical.
         samples = self.con.execute(
-            "SELECT * FROM samples WHERE ($1::VARCHAR IS NULL OR project_id = $1)", [project_id]
+            "SELECT * FROM samples WHERE ($1::VARCHAR IS NULL OR project_id = $1) ORDER BY sample_id", [project_id]
         ).df()
         all_ids = {r[0] for r in self.con.execute("SELECT sample_id FROM samples").fetchall()}
         assays = self.con.execute("SELECT * FROM assays_raw").df()
@@ -237,18 +258,32 @@ class GeochemStore:
             samples = samples[~is_qc]
         assays = assays[assays["sample_id"].isin(samples["sample_id"])]
 
-        failed = qaqc[qaqc["pass_flag"].eq(False)]
-        hit = set(zip(failed["batch_id"], failed["element"], failed["method_code"]))
-        bad = pd.Series(
-            [k in hit for k in zip(assays["batch_id"], assays["element"], assays["method_code"])],
-            index=assays.index, dtype=bool,
-        )
-        if bad.any():
-            verb = "were left out" if failed_qaqc == "exclude" else "were kept"
-            pairs = sorted({f"{b}/{e}" for b, e, _ in hit})
-            warnings.append(f"{int(bad.sum())} assay(s) from failed QA/QC {verb}: {pairs[:6]}")
-            if failed_qaqc == "exclude":
-                assays = assays[~bad]
+        methods = self.con.execute("SELECT * FROM methods").df()
+        status = batch_status(qaqc)
+        verdict = dict(zip(status[STATUS_KEYS].itertuples(index=False, name=None), status["status"]))
+        assays["qaqc"] = [
+            verdict.get(k, "not_checked")
+            for k in zip(assays["batch_id"], assays["element"], assays["method_code"])
+        ]
+        names = sorted({f"{b}/{e}" for b, e in zip(*(assays.loc[assays["qaqc"] == "failed", c] for c in ("batch_id", "element")))})
+        before = assays
+        assays, removed = apply_qaqc(assays, methods, failed_qaqc)
+        kept = int((assays["qaqc"] == "failed").sum())
+        if removed["replaced"]:
+            warnings.append(f"{removed['replaced']} assay(s) from failed QA/QC were replaced by a re-assay: {names[:6]}")
+        if kept:
+            warnings.append(f"{kept} assay(s) from failed QA/QC were kept: {names[:6]}")
+        if removed["excluded"]:
+            warnings.append(f"{removed['excluded']} assay(s) from failed QA/QC were left out: {names[:6]}")
+        if removed["withheld"]:
+            warnings.append(
+                f"{removed['withheld']} follow-up assay(s) were withheld because the preferred method failed QA/QC "
+                "for those samples. Follow-ups cover selected grades, so keeping them alone would bias the data."
+            )
+        warnings += self._partial_reassays(before, assays)
+        review = int(status["duplicates_to_review"].sum())
+        if review:
+            warnings.append(f"{review} duplicate pair(s) are outside limits but did not fail a batch. Run `geochem-ml qaqc` to see them.")
         unchecked = sorted(set(assays["batch_id"]) - set(qaqc.loc[qaqc["pass_flag"].notna(), "batch_id"]))
         if unchecked:
             warnings.append(f"{len(unchecked)} batch(es) have no usable QA/QC result: {unchecked[:5]}")
@@ -263,7 +298,6 @@ class GeochemStore:
             names = sorted({f"{b}/{e}" for b, e in zip(loose["batch_id"], loose["element"])})
             warnings.append(f"{len(loose)} blank result(s) could not be judged. Load blank limits for {names[:6]}")
 
-        methods = self.con.execute("SELECT * FROM methods").df()
         decisions = resolve(assays, methods, allow_unranked=allow_unranked)
         if exclude_below_dl:
             decisions = decisions[decisions["qualifier"] != "<"]
@@ -290,7 +324,12 @@ class GeochemStore:
         no_assays = len(samples) - len(table)
         if no_assays:
             warnings.append(f"{no_assays} sample(s) have no assays and were left out.")
-        table["cv_group"] = self._validation_group(table)
+        table["cv_group"] = self._validation_group(table)  # before intervals move off the collar
+        surveys = self.con.execute("SELECT * FROM surveys").df()
+        table, unsurveyed = place_intervals(table, surveys)
+        if unsurveyed:
+            warnings.append(f"{len(unsurveyed)} hole(s) have no downhole survey and were treated as vertical, e.g. {unsurveyed[:3]}")
+        self._add_solubility(table, warnings)
         table = table.drop(columns=["crm_id", "parent_sample_id"]) if not include_qc else table
         gdf = gpd.GeoDataFrame(
             table.drop(columns=["latitude", "longitude"]),
@@ -311,6 +350,11 @@ class GeochemStore:
             "samples": len(gdf),
             "project": project_id,
             "failed_qaqc_policy": failed_qaqc,
+            "assays_removed_by_qaqc": removed,
+            "failed_batches": status[status["status"] == "failed"].drop(columns="status").to_dict("records"),
+            "value_status": {
+                e: {s: int(n) for s, n in g["qaqc"].value_counts().items()} for e, g in decisions.groupby("element")
+            },
             "qaqc": {
                 "passed": int(qaqc["pass_flag"].eq(True).sum()),
                 "failed": int(qaqc["pass_flag"].eq(False).sum()),
@@ -329,14 +373,46 @@ class GeochemStore:
         return ExportResult(out, decisions_path, audit_path, audit, warnings)
 
     @staticmethod
+    def _partial_reassays(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
+        """Warn when excluding a failed batch leaves some of its samples with a value and others without."""
+        keys = ["sample_id", "element"]
+        failed = before[before["qaqc"] == "failed"]
+        if failed.empty or (after["qaqc"] == "failed").any():
+            return []
+        have = set(after[keys].itertuples(index=False, name=None))
+        out = []
+        for (batch, element), g in failed.groupby(["batch_id", "element"]):
+            n = sum((s, element) in have for s in g["sample_id"].unique())
+            if 0 < n < g["sample_id"].nunique():
+                out.append(
+                    f"Only {n} of {g['sample_id'].nunique()} samples in failed batch {batch}/{element} still have a value. "
+                    "If the re-assayed samples were chosen by grade, the remaining values are biased."
+                )
+        return out
+
+    @staticmethod
+    def _add_solubility(table: pd.DataFrame, warnings: list[str]) -> None:
+        """Acid-soluble over total metal, near 1 in oxide ore and near 0 in sulphide ore."""
+        for soluble, total in ACID_SOLUBLE.items():
+            s, t = f"{soluble}_ppm", f"{total}_ppm"
+            if s not in table or t not in table:
+                continue
+            measured = table[f"{s}_qual"].eq("=") & table[f"{t}_qual"].eq("=") & (table[t] > 0)
+            ratio = (table[s] / table[t]).where(measured)
+            table[f"{total}_acid_soluble_ratio"] = ratio
+            over = int((ratio > MAX_SOLUBLE_RATIO).sum())
+            if over:
+                warnings.append(f"{over} sample(s) have more acid-soluble than total {total}, which is impossible. Check the certificates.")
+
+    @staticmethod
     def _widen(decisions: pd.DataFrame) -> pd.DataFrame:
         parts = []
-        for source, suffix in (("value_ppm", "_ppm"), ("qualifier", "_ppm_qual"), ("dl_ppm", "_ppm_dl")):
+        for source, suffix in (("value_ppm", "_ppm"), ("qualifier", "_ppm_qual"), ("dl_ppm", "_ppm_dl"), ("qaqc", "_ppm_qaqc")):
             part = decisions.pivot(index="sample_id", columns="element", values=source)
             parts.append(part.add_suffix(suffix))
         wide = pd.concat(parts, axis=1)
         elements = sorted(decisions["element"].unique())
-        return wide[[e + s for s in ("_ppm", "_ppm_qual", "_ppm_dl") for e in elements]]
+        return wide[[e + s for s in ("_ppm", "_ppm_qual", "_ppm_dl", "_ppm_qaqc") for e in elements]]
 
     @staticmethod
     def _validation_group(table: pd.DataFrame) -> pd.Series:

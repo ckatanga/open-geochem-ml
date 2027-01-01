@@ -34,3 +34,4 @@ Thumbs.db
 *.duckdb.wal
 *.decisions.csv
 *.audit.json
+/real-data/

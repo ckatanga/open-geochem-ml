@@ -34,10 +34,17 @@ OXIDES = (
     "ZnO Li2O SO3 WO3 Nb2O5 Ta2O5 SnO2 CO2 H2O LOI"
 ).split()
 _CANONICAL = {name.upper(): name for name in [*OXIDES, *ELEMENTS]}
+# Copperbelt assay sheets report total and acid-soluble metal side by side. Total is the element
+# itself. Acid-soluble is a different quantity, so it gets its own name and is never merged.
+ACID_SOLUBLE = {"CuAS": "Cu", "CoAS": "Co"}
+_CANONICAL |= {
+    "TCU": "Cu", "CUT": "Cu", "TCO": "Co", "COT": "Co",
+    "ASCU": "CuAS", "CUAS": "CuAS", "ASCO": "CoAS", "COAS": "CoAS",
+}
 
 
 def parse_analyte(text: str) -> str | None:
-    """Return the canonical symbol ('CU' -> 'Cu'), or None if this is not an analyte."""
+    """Return the canonical symbol ('CU' and 'TCu' -> 'Cu', 'ASCu' -> 'CuAS'), or None."""
     return _CANONICAL.get(text.strip().upper())
 
 
@@ -65,7 +72,7 @@ def parse_header(header: str) -> tuple[str, ConcentrationUnit | None, str | None
     """
     Read a lab column header as (analyte, unit, method).
 
-    Accepts 'Cu_ppm', 'Cu ppm', 'Cu (ppm)', 'ME-MS61_Cu_ppm' and 'Au-AA23 Au ppm'.
+    Accepts 'Cu_ppm', 'Cu (ppm)', 'TCu_%', 'ME-MS61_Cu_ppm', 'Au-AA23 Au ppm' and 'Cu_ME-ICP61_ppm'.
     A unit of None means an analyte was found but no unit was given.
     Returns None when the column is not an assay ('Depth_m', 'Sr87_ratio').
     """
@@ -77,6 +84,10 @@ def parse_header(header: str) -> tuple[str, ConcentrationUnit | None, str | None
         return None
     analyte = parse_analyte(parts[-1])
     if analyte is None:
+        # Some exports put the analyte first. Only a code like 'ME-ICP61' is taken as a method.
+        first = parse_analyte(parts[0])
+        if unit and first and len(parts) == 2 and re.fullmatch(r"(?=.*\d)[A-Za-z]+-[A-Za-z0-9-]+", parts[1]):
+            return first, unit, parts[1]
         return None
     method = "_".join(parts[:-1]) or None
     if unit is None and method is not None:

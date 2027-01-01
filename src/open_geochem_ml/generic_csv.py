@@ -12,7 +12,7 @@ from open_geochem_ml.units import convert_to_ppm, parse_header
 VALUE_PATTERN = re.compile(r"^\s*([<>]?)\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$")
 
 # Standard lab codes for missing or unassayed intervals
-MISSING_CODES = {"", "-", "--", "na", "n/a", "nss", "is", "snr", "l.n.r.", "null"}
+MISSING_CODES = {"", "-", "--", "na", "n/a", "nss", "is", "i.s.", "snr", "lnr", "l.n.r.", "null"}
 
 
 @dataclass

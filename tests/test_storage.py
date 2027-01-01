@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from open_geochem_ml.assay_long import AssayRaw
+from open_geochem_ml.desurvey import Survey
 from open_geochem_ml.duckdb_store import GeochemStore
 from open_geochem_ml.methods import AnalyticalMethod
 from open_geochem_ml.qaqc import BlankLimit, CRMCertificate
@@ -265,3 +266,107 @@ def test_twenty_thousand_assays_load_quickly(store) -> None:
     assert store.upsert_assays(items).new == 20000
     assert time.perf_counter() - start < 15
     assert np.isclose(store.con.execute("SELECT sum(numeric_value) FROM assays_raw").fetchone()[0], 20000)
+
+
+# 8. Failed batches, re-assays and repeats
+def _blank(store, sid: str) -> None:
+    store.upsert_samples([sample(sid, sample_type="blank", latitude=None, longitude=None)])
+    store.upsert_blank_limits([BlankLimit(element="Cu", max_ppm=10)])
+
+
+@pytest.mark.parametrize("policy", ["warn", "exclude"])
+def test_reassay_replaces_a_failed_result_and_is_not_averaged(store, tmp_path, policy) -> None:
+    store.upsert_samples([sample("S1")])
+    _blank(store, "K1")
+    _blank(store, "K2")
+    store.upsert_assays([
+        assay("S1", "500", batch="BAD"), assay("K1", "400", batch="BAD"),
+        assay("S1", "100", batch="GOOD"), assay("K2", "1", batch="GOOD"),
+    ])
+    gdf, res = export(store, tmp_path, failed_qaqc=policy)
+    assert gdf.loc["S1", "Cu_ppm"] == 100
+    assert gdf.loc["S1", "Cu_ppm_qaqc"] == "passed"
+    assert any("replaced by a re-assay" in w for w in res.warnings)
+
+
+def test_follow_ups_alone_do_not_stand_in_for_a_failed_batch(store, tmp_path) -> None:
+    store.upsert_samples([sample("LOW"), sample("HIGH"), sample("OTHER")])
+    _blank(store, "K1")
+    store.upsert_assays([
+        assay("LOW", "50", batch="BAD"), assay("HIGH", ">10000", batch="BAD"), assay("K1", "400", batch="BAD"),
+        assay("HIGH", "3.0", "OG62", batch="OG", unit="wt%"), assay("OTHER", "70", batch="B3"),
+    ])
+    kept, _ = export(store, tmp_path)
+    assert kept.loc["HIGH", ["Cu_ppm", "Cu_ppm_qaqc"]].tolist() == [30000, "not_checked"]
+    assert kept.loc["LOW", "Cu_ppm_qaqc"] == "failed"
+    gdf, res = export(store, tmp_path, failed_qaqc="exclude")
+    assert set(gdf.index) == {"OTHER"}
+    assert res.audit["assays_removed_by_qaqc"] == {"replaced": 0, "excluded": 2, "withheld": 1}
+
+
+def test_failed_lower_ranked_method_does_not_remove_a_good_result(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1")])
+    _blank(store, "K1")
+    store.upsert_assays([assay("S1", "420"), assay("S1", "300", "MS41", batch="BAD"), assay("K1", "90", "MS41", batch="BAD")])
+    assert export(store, tmp_path, failed_qaqc="exclude")[0].loc["S1", "Cu_ppm"] == 420
+
+
+def test_partly_reassayed_batch_is_reported(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("S2")])
+    _blank(store, "K1")
+    store.upsert_assays([assay("S1", "5", batch="BAD"), assay("S2", "900", batch="BAD"), assay("K1", "90", batch="BAD"), assay("S2", "800", batch="RE")])
+    assert any("Only 1 of 2" in w for w in export(store, tmp_path, failed_qaqc="exclude")[1].warnings)
+
+
+def test_repeats_across_the_upper_limit_stay_a_lower_bound(store, tmp_path) -> None:
+    store.upsert_samples([sample("S1"), sample("S2"), sample("S3")])
+    store.upsert_assays([
+        assay("S1", "9950"), assay("S1", ">10000", rep=2), assay("S1", "1.3", "OG62", batch="B2", unit="wt%"),
+        assay("S2", "9950"), assay("S2", ">10000", rep=2),
+        assay("S3", "300"), assay("S3", ">10000", rep=2),
+    ])
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["S1", "Cu_ppm"] == 13000
+    assert gdf.loc["S2", ["Cu_ppm", "Cu_ppm_qual"]].tolist() == [9975, ">"]
+    reasons = pd.read_csv(res.decisions_path).set_index("sample_id")["reason"]
+    assert "CONFLICT" in reasons["S3"] and "CONFLICT" not in reasons["S2"]
+
+
+@pytest.mark.parametrize(("pairs", "bad", "failed"), [(20, 1, False), (20, 3, True), (5, 3, False)])
+def test_duplicates_fail_a_batch_only_as_a_set(store, tmp_path, pairs, bad, failed) -> None:
+    for i in range(pairs):
+        store.upsert_samples([sample(f"S{i}"), sample(f"D{i}", sample_type="pulp_duplicate", parent_sample_id=f"S{i}", latitude=None, longitude=None)])
+        store.upsert_assays([assay(f"S{i}", "1000"), assay(f"D{i}", "1200" if i < bad else "1000")])
+    _, res = export(store, tmp_path)
+    assert bool(res.audit["failed_batches"]) is failed
+    assert any("duplicate pair(s) are outside limits" in w for w in res.warnings) is not failed
+
+
+def test_sample_id_cannot_move_between_projects(store) -> None:
+    store.upsert_samples([sample("S1")])
+    with pytest.raises(ValueError, match="another project"):
+        store.upsert_samples([sample("S1", project_id="OTHER")])
+    assert store.con.execute("SELECT project_id FROM samples").fetchall() == [("CB",)]
+
+
+def test_acid_soluble_copper_is_separate_and_checked(store, tmp_path) -> None:
+    store.upsert_samples([sample("OXIDE"), sample("WRONG")])
+    store.upsert_assays([
+        assay("OXIDE", "20000"), assay("OXIDE", "18000", element="CuAS"),
+        assay("WRONG", "1000"), assay("WRONG", "1500", element="CuAS"),
+    ])
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["OXIDE", ["Cu_ppm", "CuAS_ppm", "Cu_acid_soluble_ratio"]].tolist() == [20000, 18000, 0.9]
+    assert any("more acid-soluble than total" in w for w in res.warnings)
+
+
+def test_intervals_follow_the_surveyed_hole(store, tmp_path) -> None:
+    drill = dict(sample_type="drill_core", latitude=0.0, longitude=27.0, elevation_m=1000, from_m=99, to_m=101)
+    store.upsert_samples([sample("A", hole_id="H1", **drill), sample("B", hole_id="H2", **drill)])
+    store.upsert_surveys([Survey(hole_id="H1", depth_m=0, azimuth_deg=90, dip_deg=-30)])
+    store.upsert_assays([assay("A", "5"), assay("B", "5")])
+    gdf, res = export(store, tmp_path)
+    assert gdf.loc["A", "mid_elev_m"] == pytest.approx(950)
+    assert (gdf.geometry["A"].x - 27.0) * 111_320 == pytest.approx(100 * np.cos(np.radians(30)), rel=1e-6)
+    assert gdf.loc["B", "mid_elev_m"] == pytest.approx(900)
+    assert any("no downhole survey" in w and "H2" in w for w in res.warnings)
