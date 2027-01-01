@@ -27,7 +27,7 @@ Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS6
 2. Uncensored repeats from the same method are averaged. Repeats that straddle the upper limit (`9950` and `>10000`) stay a lower bound.
 3. The method with the lowest `rank_priority` wins.
 4. If that result is over-range (`>10000`) or below detection (`<5`), a lower-ranked method takes over when it measured a consistent value.
-5. Inspect `CONFLICT` flags when an exact result contradicts a preferred censored result. These checks do not cover every possible contradiction between certificates.
+5. Results that contradict a reported bound are marked `CONFLICT` and left out of the features. The decisions file keeps them, and `--conflicts warn` retains them for diagnosis. Values within 10% of a bound count as noise. A `<` from a partial digest (`is_near_total` false) is set aside when a near-total method measured the sample. A flag calls for review; it does not say which certificate is wrong.
 6. If competing methods have no distinct rank, the export stops.
 
 ## What the export writes
@@ -35,7 +35,7 @@ Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS6
 | File | Contents |
 |---|---|
 | `features.parquet` | One row per sample. Each element has `Cu_ppm`, `Cu_ppm_qual` (`=`, `<` or `>`), `Cu_ppm_dl` and `Cu_ppm_qaqc` (`passed`, `failed` or `not_checked`). Drill intervals have `mid_elev_m` |
-| `features.decisions.csv` | The chosen lab result, method, batch and reason for every value |
+| `features.decisions.csv` | The chosen lab result, method, batch, reason and `included_in_features` for every value, conflicts included |
 | `features.audit.json` | Coverage, methods used, QA/QC totals and warnings |
 
 Rows are sorted along a Hilbert curve with a bounding-box column, so readers can filter by area.
@@ -47,11 +47,11 @@ Rows are sorted along a Hilbert curve with a bounding-box column, so readers can
 | Check | Default limit |
 |---|---|
 | Reference material | Within 3 certified standard deviations. Beyond 2 SD it passes with a warning |
-| Blank | The value in `blank_limits.csv`, or 5 times the lowest detection limit seen for that method |
+| Blank | The value in `blank_limits.csv`, or 5 times the observed detection limit. A `<` blank passes only against a loaded limit |
 | Field duplicate | 30% relative difference, plus 2 detection limits when one is known |
 | Pulp duplicate | 10% relative difference, plus 2 detection limits when one is known |
 
-The detection limit is the lowest `<` value seen for that method and element. When there is none, duplicates use the relative limit alone.
+The detection limit is the lowest `<` value for the same batch, method and element, or for any batch of that method when the batch has none. Duplicates where either result is censored are not judged.
 
 ### Precision by grade
 
@@ -66,9 +66,15 @@ The command exits with code 2 if a judged bin fails. The 2 SD rule flags single 
 
 These defaults are starting points. Review missing and ungraded controls separately. A batch with no applicable standard or duplicate parent can lack a check. Standards, blanks and duplicates stay out of the feature table.
 
-A failed standard or blank fails the batch for that element and method. Duplicates fail it only as a set of at least 10 pairs of one type with fewer than 90% passing, the same rule as `precision`. Smaller sets are listed for review.
+A failed standard or blank fails the batch for that element and method. Pulp duplicates fail it only as a set of at least 10 pairs with fewer than 90% passing. Field duplicates never fail it, because they mostly measure uneven ground. On the real [Kola data](real-data-results.md), 83% of analytical copper pairs but only 71% of field pairs fall within their limits, although the field limit is three times wider. Failed pairs are always listed for review.
 
-Assays from a failed batch are kept with a warning, or removed with `--failed-qaqc exclude`. Exclusion also withholds results from lower-ranked methods for those samples. Follow-ups are ordered for selected grades, so keeping only them would bias the batch. If some samples were re-assayed and others were not, the export warns that the remainder may be biased.
+| `--failed-qaqc` | What is left out |
+|---|---|
+| `exclude` (default) | Assays from failed batches |
+| `require-pass` | Also batches with no passing control, an inconclusive control, or failed duplicates |
+| `warn` | Nothing. For diagnosis only |
+
+Leaving out a batch also withholds results from lower-ranked methods for those samples. Follow-ups are ordered for selected grades, so keeping only them would bias the batch. The export warns when exclusions move the mean or median grade by more than 10%, and when only part of a failed batch was re-assayed. `grade_shift` in the audit gives the figures. A passing control is not an approved control program: get a geologist's sign-off.
 
 ## Transforms
 

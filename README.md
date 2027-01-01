@@ -76,7 +76,7 @@ python -m pytest -q
 
 The [benchmark check](examples/verify_demo.py) parses 1,136 assay records, runs 28 control checks and compares the chosen grades with the saved benchmark. It needs only NumPy, pandas and Pydantic 2, so it also runs before the full install with `PYTHONPATH=src python examples/verify_demo.py`.
 
-**One failed control is intentional.** The synthetic blank `JOB2_BLK` contains 240 ppm copper against a 10 ppm limit. The QA/QC command exits with code 2. The demo expects this and continues with a warning so you can inspect the affected data. Use `--failed-qaqc exclude` on export to remove them. Follow-up assays for the same samples are then withheld too: they cover only the richest intervals, and keeping them alone would raise the mean grade of those holes sevenfold.
+**One failed control is intentional.** The synthetic blank `JOB2_BLK` contains 240 ppm copper against a 10 ppm limit. The QA/QC command exits with code 2. The demo expects this. The default export leaves out the failed batch, so copper covers 120 of 240 intervals. Follow-up assays for the same samples are withheld too: they cover only the richest intervals, and keeping them alone would raise the mean grade of those holes sevenfold. A separate diagnostic file keeps the failed assays with `--failed-qaqc warn`, only to reproduce the benchmark above. `--failed-qaqc require-pass` also leaves out batches without a passing control.
 
 ## Inspect the output
 
@@ -85,7 +85,8 @@ The full demo rebuilds its own database in `output/`. Keep your own project data
 | Output | What to inspect |
 |---|---|
 | `demo.duckdb` | Raw assays, units, method priorities, samples and quality controls |
-| `features.parquet` | One row per interval, coordinates, grades, qualifiers and validation groups |
+| `features.parquet` | One row per interval, coordinates, grades, qualifiers and validation groups. Failed batches and conflicts are left out |
+| `features_diagnostic.parquet` | Benchmark only. Keeps the deliberately failed batch |
 | `features.decisions.csv` | Which method and batch supplied each value, and why |
 | `features.audit.json` | Coverage, missing controls, failures and warnings |
 | `Cu_ppm_qaqc` and similar columns | Whether each value comes from a batch that `passed`, `failed` or was `not_checked` |
@@ -97,7 +98,7 @@ The code separates [parsing](src/open_geochem_ml/generic_csv.py), [quality contr
 
 Standards pass within 3 certified standard deviations, and a result beyond 2 SD is flagged so drift shows before it fails. Duplicates are judged against a relative limit plus an allowance of two detection limits, so pairs near detection are not failed on noise while high-grade pairs keep the full relative limit. `geochem-ml precision` reports how precision changes with grade: the half absolute relative difference (HARD) in grade bins, and a Thompson–Howarth fit of `sd = s0 + k × grade`. The [guide](docs/USAGE.md#qaqc-rules) lists the defaults, which need review for each project.
 
-A failed standard or blank fails its batch. Duplicates fail it only as a set: at least 10 pairs, with fewer than 90% inside the limit. A clean re-assay replaces a failed result and is never averaged with it.
+A failed standard or blank fails its batch. Pulp duplicates fail it only as a set: at least 10 pairs, with fewer than 90% inside the limit. Field duplicates are reported but never fail a batch, because they mostly measure uneven ground. Results that contradict each other are left out of the features and kept in the decisions file. A clean re-assay replaces a failed result and is never averaged with it.
 
 ## Copperbelt copper
 
@@ -122,7 +123,7 @@ The copper benchmark is synthetic. Luswishi uses [published tables](examples/lus
 | `examples/` | The synthetic benchmark, Luswishi case study, Babbitt and Kola runs, and a table inspector |
 | `docs/` | Luswishi and other real-data results, usage guide, review checklist and public data notes |
 
-The [workflow](.github/workflows/ci.yml) lints, runs the benchmark check, the tests, the full demo and both real-data runs on every push.
+The [workflow](.github/workflows/ci.yml) lints, runs the benchmark check, the tests, the full demo and all three real-data studies on every push.
 
 Built with AI coding assistance (Claude), as the commit history shows.
 

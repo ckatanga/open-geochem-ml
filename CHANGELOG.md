@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+Brings together three branches: the Luswishi Dome study, the 0.4.0 fixes and the 0.3.1 hardening rules. Where the two sets of QA/QC rules differed:
+
+- Failed batches are left out by default (from 0.3.1), and their ore-grade follow-ups are withheld (from 0.4.0). `require-pass` withholds follow-ups in the same way.
+- Pulp duplicates fail a batch as a set (from 0.4.0). Field duplicates never do (from 0.3.1).
+- Repeats that straddle the upper limit stay a lower bound (from 0.4.0). Repeats more than 10% beyond a bound are conflicts and are left out (from 0.3.1).
+- A measured repeat above an older, lower upper limit is now used.
+
 ## 0.4.0
 
 Fixes that change exported values:
@@ -20,6 +29,13 @@ Additions:
 - Controls for the synthetic ore-grade and aqua regia batches.
 
 `geochem-ml qaqc` now exits with code 2 when a batch fails, not when any single check fails.
+
+## 0.3.1
+
+- Bounds-aware blank checks: indeterminate limits no longer pass by default; censored duplicates are not judged. A `<` blank passes only against a loaded blank limit. Detection limits come from the same batch, method and element, falling back to other batches of that method.
+- Incompatible assay bounds and repeat conflicts are flagged and excluded from features by default, with decision evidence retained. Values within 10% of a bound are treated as analytical noise, and a `<` from a partial digest no longer contradicts a near-total result.
+- Prevent cross-project metadata overwrite by rejecting sample ID collisions; IDs must be globally unique.
+- Exclude assays with a failed standard or blank by default. Failed duplicates are reported and only excluded by `require-pass`. Warn when exclusions move the mean or median grade by more than 10%; report missing/inconclusive coverage per batch, method and element. Add require-pass mode and an explicitly diagnostic benchmark export.
 
 ## 0.3.0
 

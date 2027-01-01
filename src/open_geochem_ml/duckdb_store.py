@@ -21,6 +21,7 @@ from open_geochem_ml.units import ACID_SOLUBLE
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}
+GRADE_SHIFT_WARNING = 0.10  # relative change in mean or median grade caused by exclusions
 MAX_SOLUBLE_RATIO = 1.05  # allows for assay noise
 GRID_DEGREES = 0.01  # about 1.1 km, used to group surface samples for validation
 
@@ -230,15 +231,18 @@ class GeochemStore:
         project_id: Optional[str] = None,
         exclude_below_dl: bool = False,
         include_qc: bool = False,
-        failed_qaqc: Literal["warn", "exclude"] = "warn",
+        failed_qaqc: Literal["warn", "exclude", "require-pass"] = "exclude",
         allow_unranked: bool = False,
+        conflicts: Literal["warn", "exclude"] = "exclude",
     ) -> ExportResult:
         """
         Write one row per sample with '<element>_ppm', its qualifier and its detection limit,
         plus a decisions file that explains every chosen value and a JSON audit.
         """
-        if failed_qaqc not in ("warn", "exclude"):
-            raise ValueError("failed_qaqc must be 'warn' or 'exclude'.")
+        if failed_qaqc not in ("warn", "exclude", "require-pass"):
+            raise ValueError("failed_qaqc must be 'warn', 'exclude' or 'require-pass'.")
+        if conflicts not in ("warn", "exclude"):
+            raise ValueError("conflicts must be 'warn' or 'exclude'.")
         out = Path(output_path)
         warnings: list[str] = []
         qaqc = self.run_qaqc()
@@ -265,28 +269,42 @@ class GeochemStore:
             verdict.get(k, "not_checked")
             for k in zip(assays["batch_id"], assays["element"], assays["method_code"])
         ]
-        names = sorted({f"{b}/{e}" for b, e in zip(*(assays.loc[assays["qaqc"] == "failed", c] for c in ("batch_id", "element")))})
-        before = assays
-        assays, removed = apply_qaqc(assays, methods, failed_qaqc)
+        combos = sorted(set(zip(*(assays[c] for c in STATUS_KEYS))))
+        info = {k: r for k, r in zip(status[STATUS_KEYS].itertuples(index=False, name=None), status.itertuples())}
+        uncertain = [k for k in combos if verdict.get(k, "not_checked") == "not_checked" or info[k].inconclusive]
+        imprecise = [k for k in combos if k in info and info[k].duplicates_to_review]
+        rejected = assays["qaqc"] == "failed"
+        if failed_qaqc == "require-pass":
+            unproven = {*uncertain, *imprecise}
+            rejected |= pd.Series([k in unproven for k in zip(*(assays[c] for c in STATUS_KEYS))], index=assays.index, dtype=bool)
+        candidates = assays
+        assays, removed = apply_qaqc(assays, methods, rejected, drop=failed_qaqc != "warn")
+        names = self._names([k for k in combos if verdict.get(k) == "failed"])
+        what = "failed or unproven QA/QC" if failed_qaqc == "require-pass" else "failed QA/QC"
         kept = int((assays["qaqc"] == "failed").sum())
         if removed["replaced"]:
-            warnings.append(f"{removed['replaced']} assay(s) from failed QA/QC were replaced by a re-assay: {names[:6]}")
+            warnings.append(f"{removed['replaced']} assay(s) from {what} were replaced by a re-assay: {names}")
         if kept:
-            warnings.append(f"{kept} assay(s) from failed QA/QC were kept: {names[:6]}")
+            warnings.append(f"{kept} assay(s) from {what} were kept: {names}")
         if removed["excluded"]:
-            warnings.append(f"{removed['excluded']} assay(s) from failed QA/QC were left out: {names[:6]}")
+            warnings.append(f"{removed['excluded']} assay(s) from {what} were left out: {names}")
         if removed["withheld"]:
             warnings.append(
-                f"{removed['withheld']} follow-up assay(s) were withheld because the preferred method failed QA/QC "
+                f"{removed['withheld']} follow-up assay(s) were withheld because the preferred method was rejected "
                 "for those samples. Follow-ups cover selected grades, so keeping them alone would bias the data."
             )
-        warnings += self._partial_reassays(before, assays)
-        review = int(status["duplicates_to_review"].sum())
-        if review:
-            warnings.append(f"{review} duplicate pair(s) are outside limits but did not fail a batch. Run `geochem-ml qaqc` to see them.")
-        unchecked = sorted(set(assays["batch_id"]) - set(qaqc.loc[qaqc["pass_flag"].notna(), "batch_id"]))
-        if unchecked:
-            warnings.append(f"{len(unchecked)} batch(es) have no usable QA/QC result: {unchecked[:5]}")
+        warnings += self._partial_reassays(candidates, assays, rejected)
+        if uncertain:
+            warnings.append(
+                f"{len(uncertain)} batch/element/method combination(s) have no usable QA/QC pass or an "
+                f"inconclusive control: {self._names(uncertain)}"
+            )
+        if imprecise:
+            verb = "were left out" if failed_qaqc == "require-pass" else "were kept"
+            warnings.append(
+                f"Duplicates failed in {len(imprecise)} batch/element/method combination(s) without failing the "
+                f"batch. Their assays {verb}. Review sampling precision: {self._names(imprecise)}"
+            )
 
         drifting = qaqc[qaqc["warn_flag"].eq(True).fillna(False).astype(bool)]
         if len(drifting):
@@ -304,9 +322,31 @@ class GeochemStore:
         if decisions.empty:
             raise ValueError("Nothing to export: no assays match the selected samples and options.")
 
-        conflicts = decisions[decisions["reason"].str.contains("CONFLICT")]
-        if len(conflicts):
-            warnings.append(f"{len(conflicts)} value(s) have contradictory results. Search the decisions file for CONFLICT.")
+        conflict_mask = decisions["reason"].str.contains("CONFLICT")
+        evidence = decisions.assign(included_in_features=~conflict_mask if conflicts == "exclude" else True)
+        if conflict_mask.any():
+            action = "excluded" if conflicts == "exclude" else "retained for diagnostic review"
+            warnings.append(f"{int(conflict_mask.sum())} value(s) have contradictory results and were {action}. Search the decisions file for CONFLICT.")
+        if conflicts == "exclude":
+            decisions = decisions[~conflict_mask]
+        if decisions.empty:
+            # Keep the evidence even when nothing is safe to export.
+            out.parent.mkdir(parents=True, exist_ok=True)
+            path = out.with_suffix(".conflicts.csv")
+            evidence.to_csv(path, index=False)
+            raise ValueError(f"Nothing to export after excluding contradictory values; inspect {path.name}. Existing feature files were not changed.")
+        shift = {}
+        if len(assays) < len(candidates) or len(decisions) < len(evidence):
+            before = resolve(candidates, methods, allow_unranked=True)
+            if exclude_below_dl:
+                before = before[before["qualifier"] != "<"]
+            shift = self._grade_shift(before, decisions)
+        moved = [
+            f"{e} mean {s['mean_before']:.4g} to {s['mean_after']:.4g} ppm, median {s['median_before']:.4g} to {s['median_after']:.4g} ppm"
+            for e, s in shift.items() if s["warn"]
+        ]
+        if moved:
+            warnings.append(f"Exclusions changed the grade distribution, so the remaining samples may not represent the area: {'; '.join(moved)}")
         over = decisions[decisions["qualifier"] == ">"]
         if len(over):
             warnings.append(
@@ -345,12 +385,17 @@ class GeochemStore:
         out.parent.mkdir(parents=True, exist_ok=True)
         gdf.to_parquet(out, write_covering_bbox=True)
         decisions_path = out.with_suffix(".decisions.csv")
-        decisions.to_csv(decisions_path, index=False)
+        evidence.to_csv(decisions_path, index=False)
         audit = {
             "samples": len(gdf),
             "project": project_id,
             "failed_qaqc_policy": failed_qaqc,
+            "conflict_policy": conflicts,
             "assays_removed_by_qaqc": removed,
+            "unverified_qaqc_combinations": ["/".join(k) for k in uncertain],
+            "failed_duplicate_combinations": ["/".join(k) for k in imprecise],
+            "conflicting_values": int(conflict_mask.sum()),
+            "grade_shift": shift,
             "failed_batches": status[status["status"] == "failed"].drop(columns="status").to_dict("records"),
             "value_status": {
                 e: {s: int(n) for s, n in g["qaqc"].value_counts().items()} for e, g in decisions.groupby("element")
@@ -373,19 +418,42 @@ class GeochemStore:
         return ExportResult(out, decisions_path, audit_path, audit, warnings)
 
     @staticmethod
-    def _partial_reassays(before: pd.DataFrame, after: pd.DataFrame) -> list[str]:
+    def _grade_shift(before: pd.DataFrame, after: pd.DataFrame) -> dict[str, dict]:
+        """Mean and median grade per element with and without the excluded values."""
+        out = {}
+        kept = {e: g["value_ppm"] for e, g in after.groupby("element")}
+        for element, group in before.groupby("element"):
+            if element not in kept:
+                continue  # coverage already shows that nothing is left
+            row = {}
+            for stat in ("mean", "median"):
+                row[f"{stat}_before"] = float(group["value_ppm"].agg(stat))
+                row[f"{stat}_after"] = float(kept[element].agg(stat))
+            row["warn"] = any(
+                abs(row[f"{s}_after"] - row[f"{s}_before"]) > GRADE_SHIFT_WARNING * row[f"{s}_before"]
+                for s in ("mean", "median")
+            )
+            out[element] = row
+        return out
+
+    @staticmethod
+    def _names(combinations: list[tuple], most: int = 6) -> list[str]:
+        return ["/".join(k) for k in combinations[:most]]
+
+    @staticmethod
+    def _partial_reassays(before: pd.DataFrame, after: pd.DataFrame, rejected: pd.Series) -> list[str]:
         """Warn when excluding a failed batch leaves some of its samples with a value and others without."""
         keys = ["sample_id", "element"]
-        failed = before[before["qaqc"] == "failed"]
-        if failed.empty or (after["qaqc"] == "failed").any():
-            return []
+        failed = before[rejected]
+        if failed.empty or failed.index.isin(after.index).any():
+            return []  # nothing was rejected, or rejected values are still present
         have = set(after[keys].itertuples(index=False, name=None))
         out = []
         for (batch, element), g in failed.groupby(["batch_id", "element"]):
             n = sum((s, element) in have for s in g["sample_id"].unique())
             if 0 < n < g["sample_id"].nunique():
                 out.append(
-                    f"Only {n} of {g['sample_id'].nunique()} samples in failed batch {batch}/{element} still have a value. "
+                    f"Only {n} of {g['sample_id'].nunique()} samples in rejected batch {batch}/{element} still have a value. "
                     "If the re-assayed samples were chosen by grade, the remaining values are biased."
                 )
         return out

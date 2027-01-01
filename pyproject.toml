@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-geochem-ml"
-version = "0.4.0"
+version = "0.5.0"
 description = "Standardize geochemical assay data into ML-ready DuckDB and GeoParquet repositories."
 readme = "README.md"
 authors = [{ name = "Chiyangi Katanga" }]

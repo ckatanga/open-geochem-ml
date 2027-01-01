@@ -24,7 +24,11 @@ def test_demo_runs_end_to_end_and_recovers_true_grades(tmp_path: Path) -> None:
     db, feats, clr = tmp_path / "d.duckdb", tmp_path / "f.parquet", tmp_path / "c.parquet"
     load(db)
     assert run(app, ["qaqc", "--db", str(db)]).exit_code == 2  # planted contaminated blank
-    res = run(app, ["export", str(feats), "--db", str(db), "--project", "SYNTHETIC"])
+    # The synthetic benchmark deliberately retains the planted failed control for diagnosis.
+    safe = run(app, ["export", str(tmp_path / "safe.parquet"), "--db", str(db), "--project", "SYNTHETIC"])
+    assert safe.exit_code == 0, safe.output
+    assert gpd.read_parquet(tmp_path / "safe.parquet")["Cu_ppm"].notna().sum() == 120  # no ore-grade leftovers from the failed batch
+    res = run(app, ["export", str(feats), "--db", str(db), "--project", "SYNTHETIC", "--failed-qaqc", "warn"])
     assert res.exit_code == 0, res.output
     truth = pd.read_csv(DATA / "truth.csv").set_index("sample_id")["Cu_ppm"]
     got = gpd.read_parquet(feats).set_index("sample_id")["Cu_ppm"]

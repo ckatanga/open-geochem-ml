@@ -73,7 +73,7 @@
     "Analysis methods were attached to the assay headers."
   ],
   "warnings": [
-    "1 batch(es) have no usable QA/QC result: ['A19-15556']",
+    "17 batch/element/method combination(s) have no usable QA/QC pass or an inconclusive control: ['A19-15556/Al2O3/FUS-XRF', 'A19-15556/CaO/FUS-XRF', 'A19-15556/Co3O4/FUS-XRF', 'A19-15556/Cr2O3/FUS-XRF', 'A19-15556/CuO/FUS-XRF', 'A19-15556/Fe2O3T/FUS-XRF']",
     "Collar coordinates only. WGS84 UTM zone 35S is inferred from the region.",
     "Sample depths are points. Interval boundaries and 3D sample locations are unknown.",
     "Unresolved log IDs are kept separate. Check log_review.csv for depth differences.",

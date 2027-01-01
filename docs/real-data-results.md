@@ -1,6 +1,6 @@
 # Results on real data
 
-Two public datasets have been run. Both scripts download pinned files, check their hashes and rebuild every number below. The data is not copied into this repository.
+This page covers two public datasets. The third, [Luswishi Dome in Zambia](real-data-test.md), has its own page. Both scripts here download pinned files, check their hashes and rebuild every number below. The data is not copied into this repository.
 
 ```bash
 python -m pip install -e ".[real-data]"

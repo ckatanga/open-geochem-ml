@@ -2,7 +2,14 @@
 
 import pandas as pd
 
-from open_geochem_ml.qaqc import MIN_DUPLICATE_PAIRS, REQUIRED_SHARE, QAQCBatch, QAQCType
+from open_geochem_ml.qaqc import (
+    BLANK_DL_MULTIPLE,
+    MAX_CRM_Z,
+    MIN_DUPLICATE_PAIRS,
+    REQUIRED_SHARE,
+    QAQCBatch,
+    QAQCType,
+)
 from open_geochem_ml.sample_metadata import SampleType
 
 DUPLICATE_KIND = {
@@ -16,15 +23,24 @@ def evaluate(
 ) -> list[QAQCBatch]:
     """
     Build QA/QC results from assays on CRM, blank and duplicate samples. Assays need value_ppm.
-    Blanks use the loaded limit, or a multiple of the lowest '<' value seen for that method.
+    Blanks use the loaded limit, or a multiple of the observed detection limit: the lowest '<' value
+    in the same batch, method and element, or in any batch of that method when the batch has none.
+    A '<' blank needs a loaded limit to pass, because its own detection limit proves nothing.
     Duplicates use that same detection limit, when there is one, to relax the limit near it.
     Results that cannot be judged keep pass_flag None, so gaps stay visible.
     """
     info = samples.set_index("sample_id")
     data = assays[assays["sample_id"].isin(info.index)]
     kind = data["sample_id"].map(info["sample_type"])
-    # Best evidence of a detection limit: the lowest '<' value for that method and element.
-    limits = assays[assays["qualifier"] == "<"].groupby(["method_code", "element"])["value_ppm"].min()
+    # Best evidence of a detection limit: the lowest '<' value for that batch, method and element.
+    censored = assays[assays["qualifier"] == "<"]
+    limits = censored.groupby(["batch_id", "method_code", "element"])["value_ppm"].min()
+    method_limits = censored.groupby(["method_code", "element"])["value_ppm"].min()
+
+    def detection_limit(a) -> float | None:
+        own = limits.get((a.batch_id, a.method_code, a.element))
+        return own if own is not None else method_limits.get((a.method_code, a.element))
+
     certs = {(c.crm_id, c.element, c.method_code or ""): c for c in certificates.itertuples()}
     ceilings = {(b.element, b.method_code or ""): b.max_ppm for b in blank_limits.itertuples()}
     originals = data[data["repeat_no"] == 1].set_index(["sample_id", "element", "method_code"])
@@ -47,18 +63,25 @@ def evaluate(
                 expected_sd=cert.sd_ppm, **common,
             )
             if a.qualifier != "=":
-                # A censored result only fails if its limit already rules the certified value out.
-                wrong = cert.certified_ppm > a.value_ppm if a.qualifier == "<" else cert.certified_ppm < a.value_ppm
+                # A censored result can only fail if the entire accepted range is ruled out.
+                low = cert.certified_ppm - MAX_CRM_Z * cert.sd_ppm
+                high = cert.certified_ppm + MAX_CRM_Z * cert.sd_ppm
+                wrong = a.value_ppm <= low if a.qualifier == "<" else a.value_ppm >= high
                 result.z_score, result.pass_flag = None, False if wrong else None
                 result.warn_flag = None
         elif sample_type == SampleType.BLANK.value:
-            dl = limits.get((a.method_code, a.element))
+            dl = detection_limit(a)
             cap = ceilings.get((a.element, a.method_code)) or ceilings.get((a.element, ""))
             result = QAQCBatch(
                 qaqc_type=QAQCType.BLANK, expected_val=0.0, lower_dl=dl, tolerance=cap, **common
             )
+            # A bound is not a measured value. It proves a pass/fail only if
+            # the entire feasible interval lies on one side of the blank limit.
+            threshold = cap if cap is not None else (BLANK_DL_MULTIPLE * dl if dl is not None else None)
             if a.qualifier == "<":
-                result.pass_flag = True
+                result.pass_flag = True if cap is not None and a.value_ppm <= cap else None
+            elif a.qualifier == ">":
+                result.pass_flag = False if threshold is not None and a.value_ppm >= threshold else None
         else:
             key = (info.at[a.sample_id, "parent_sample_id"], a.element, a.method_code)
             if key not in originals.index:
@@ -66,11 +89,11 @@ def evaluate(
             parent = originals.loc[key]
             result = QAQCBatch(
                 qaqc_type=DUPLICATE_KIND[sample_type], expected_val=parent["value_ppm"],
-                lower_dl=limits.get((a.method_code, a.element)), **common,
+                lower_dl=detection_limit(a), **common,
             )
             if a.qualifier != "=" or parent["qualifier"] != "=":
-                same = a.qualifier == parent["qualifier"] and a.value_ppm == parent["value_ppm"]
-                result.pass_flag = True if same else None
+                # Identical detection limits do not demonstrate duplicate precision.
+                result.pass_flag = None
         out.append(result)
     return out
 
@@ -83,26 +106,28 @@ def batch_status(qaqc: pd.DataFrame) -> pd.DataFrame:
     """
     One verdict per batch, element and method: 'passed', 'failed' or 'not_checked'.
 
-    A failed standard or blank fails the batch. Duplicates fail it only as a set: at least
-    MIN_DUPLICATE_PAIRS judged pairs of one type, with fewer than REQUIRED_SHARE passing.
-    The same rule is used by the precision report. Failed pairs in smaller sets are counted in
-    'duplicates_to_review', because a handful of pairs cannot show that a batch is imprecise.
+    A failed standard or blank fails the batch. Pulp duplicates fail it only as a set: at least
+    MIN_DUPLICATE_PAIRS judged pairs, with fewer than REQUIRED_SHARE passing. Field duplicates
+    never fail it, because they mostly measure how uneven the ground is, not the laboratory.
+    Failed pairs that do not fail the batch are counted in 'duplicates_to_review', and controls
+    that could not be judged in 'inconclusive'.
     """
     rows = []
     for key, group in qaqc.groupby(STATUS_KEYS, sort=True):
         judged = group[group["pass_flag"].notna()]
-        is_dup = judged["qaqc_type"].isin(DUPLICATE_TYPES)
         reasons = [
             f"{kind} failed" for kind in ("crm", "blank")
-            if (judged.loc[judged["qaqc_type"] == kind, "pass_flag"].eq(False)).any()
+            if judged.loc[judged["qaqc_type"] == kind, "pass_flag"].eq(False).any()
         ]
         review = 0
-        for kind, pairs in judged[is_dup].groupby("qaqc_type"):
+        for kind, pairs in judged[judged["qaqc_type"].isin(DUPLICATE_TYPES)].groupby("qaqc_type"):
             share = float(pairs["pass_flag"].astype(bool).mean())
-            if len(pairs) >= MIN_DUPLICATE_PAIRS and share < REQUIRED_SHARE:
+            as_a_set = kind == QAQCType.PULP_DUPLICATE.value and len(pairs) >= MIN_DUPLICATE_PAIRS
+            if as_a_set and share < REQUIRED_SHARE:
                 reasons.append(f"{share:.0%} of {len(pairs)} {kind} pairs within limits")
             else:
                 review += int(pairs["pass_flag"].eq(False).sum())
-        status = "failed" if reasons else ("passed" if len(judged) else "not_checked")
-        rows.append([*key, status, "; ".join(reasons), review])
-    return pd.DataFrame(rows, columns=[*STATUS_KEYS, "status", "reason", "duplicates_to_review"])
+        passed = bool(judged["pass_flag"].eq(True).any())
+        status = "failed" if reasons else ("passed" if passed else "not_checked")
+        rows.append([*key, status, "; ".join(reasons), review, len(group) - len(judged)])
+    return pd.DataFrame(rows, columns=[*STATUS_KEYS, "status", "reason", "duplicates_to_review", "inconclusive"])
