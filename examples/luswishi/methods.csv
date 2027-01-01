@@ -1,0 +1,4 @@
+method_code,lab_name,digestion_type,instrument,rank_priority,is_near_total
+FUS-XRF,Actlabs Canada,fusion,XRF,1,true
+GRAV,Actlabs Canada,none,Gravimetric,1,false
+TITR,Actlabs Canada,none,Titration,1,false

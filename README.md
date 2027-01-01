@@ -8,7 +8,7 @@ The laboratory has established a lower bound of 1% copper. Recording that result
 
 The result is a traceable dataset for exploration analysis, and a baseline model scored on drillholes it has never seen. It does not predict a discovery or estimate drilling savings.
 
-[Real-data results](docs/real-data-results.md) · [Run the example](#run-the-example) · [Input and export guide](docs/USAGE.md) · [Benchmark data](examples/synthetic/copper-benchmark.csv) · [Geological review checklist](docs/trust-checklist.md)
+[Luswishi Dome, Zambia](docs/real-data-test.md) · [Real-data results](docs/real-data-results.md) · [Run the example](#run-the-example) · [Input and export guide](docs/USAGE.md) · [Benchmark data](examples/synthetic/copper-benchmark.csv) · [Geological review checklist](docs/trust-checklist.md)
 
 ## Results on real drillholes
 
@@ -47,6 +47,20 @@ I tested four lab files against **240 synthetic drill intervals across 12 holes*
 Read the 0.8% with care. The synthetic ore-grade assays were generated with about 1% measurement noise, so that figure mostly reflects the assumption built into the data. The benchmark shows that the selection rules pick the right assay; it does not measure how accurate a real laboratory is. The 46.5% for capping depends on how rich the synthetic ore is. On real Babbitt grades the same mistake costs 18%.
 
 The improvement depends on having a suitable second measurement. An unresolved over-range result remains a lower bound. No public dataset with over-range copper, follow-up assays and lab controls has been found yet, so method selection is proven only on synthetic data.
+
+## Field data from Luswishi Dome, Zambia
+
+The laboratory reported three samples below 50 ppm copper oxide and one at exactly 50 ppm. Dropping the `<` would make all four look identical. The [Luswishi example](docs/real-data-test.md) preserves each qualifier and traces the reading back to its workbook cell, hole and depth.
+
+| Published inputs | Import result |
+|---|---|
+| 19 drill collars and 270 log intervals | [Map the collars](examples/luswishi/collars.geojson) and [review the two unresolved log IDs](examples/luswishi/log_review.csv) |
+| 6 selected rocks from 4 holes | [Inspect CuO results](examples/luswishi/cuo.csv) among 102 whole-rock determinations |
+| Mineral chemistry and garnet profiles | 3,158 readings kept apart from whole-rock chemistry |
+
+After installing the development dependencies, run `python examples/run_luswishi.py`. The [audit](examples/luswishi/summary.json) records the assumed UTM zone, gaps, overlaps and unavailable laboratory controls. The study tests real data handling. It provides no evidence of drilling savings.
+
+Data from [Sakuwaha, Takeshita and Ahmed (2021)](https://doi.org/10.17632/bdtfd4ksrr.1), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Run the example
 
@@ -97,7 +111,7 @@ Split drilling data by hole using `cv_group`. Random interval splits put adjacen
 geochem-ml model features.parquet --target Cu_ppm --cutoff 5000
 ```
 
-All bundled readings, locations and identifiers are synthetic. Real data is downloaded by the example scripts. The [public data notes](docs/public-data.md) outline ways to test other datasets. The method rankings and control limits need geological review for each project.
+The copper benchmark is synthetic. Luswishi uses [published tables](examples/luswishi/README.md) kept in this repository. Babbitt and Kola are downloaded by their scripts. The [public data notes](docs/public-data.md) outline ways to test other datasets. The method rankings and control limits need geological review for each project.
 
 ## Project layout
 
@@ -105,11 +119,11 @@ All bundled readings, locations and identifiers are synthetic. Real data is down
 |---|---|
 | `src/open_geochem_ml/` | The package and the `geochem-ml` command |
 | `tests/` | Unit and end-to-end tests |
-| `examples/` | The synthetic benchmark, real-data runs and a table inspector for published data |
-| `docs/` | Real-data results, usage guide, review checklist and public data notes |
+| `examples/` | The synthetic benchmark, Luswishi case study, Babbitt and Kola runs, and a table inspector |
+| `docs/` | Luswishi and other real-data results, usage guide, review checklist and public data notes |
 
 The [workflow](.github/workflows/ci.yml) lints, runs the benchmark check, the tests, the full demo and both real-data runs on every push.
 
 Built with AI coding assistance (Claude), as the commit history shows.
 
-**Chiyangi Katanga** · Zambia · [MIT licence](LICENSE)
+**Chiyangi Katanga** · Zambia · [MIT licence for code](LICENSE)

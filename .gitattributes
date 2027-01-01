@@ -1,6 +1,7 @@
 # Stable bytes on Windows, Linux and macOS.
 * text=auto eol=lf
 *.xlsx binary
+*.docx binary
 *.gz binary
 *.zip binary
 *.png binary

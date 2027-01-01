@@ -1,0 +1,7 @@
+sample_id,hole_id,sample_depth_m,lithology_code,cuo_wt_pct,qualifier,cuo_value_or_bound_ppm,cuo_limit_ppm,source_cell
+D438,CZCD0011,234.4,Gt-Amp-Bt,< 0.005,<,50.0,50.0,F9
+D440,CZCD0011,250.6,Gt-mica,< 0.005,<,50.0,50.0,F12
+D452,CZCD0005,829.4,Gt-mica,0.024,=,240.0,50.0,F11
+D472,CL87,92.0,Gt-Pl-Bt,0.009,=,90.0,50.0,F7
+D482,CL87,450.0,Ky-Talc,< 0.005,<,50.0,50.0,F10
+D490,LCP-MUJI-DH0003,171.1,Gt-Bt-Pl-Ms,0.005,=,50.0,50.0,F8

@@ -36,6 +36,8 @@ def tidy(raw: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     notes: list[str] = []
     grid = raw.map(_text)
     grid = grid.loc[(grid != "").any(axis=1), (grid != "").any(axis=0)].reset_index(drop=True)
+    if grid.empty:
+        return pd.DataFrame(), ["Skipped empty sheet."]
     grid.columns = range(grid.shape[1])
     if _assay_like(grid.iloc[:, 0].tolist()) > max(_assay_like(r) for r in grid.head(10).values.tolist()):
         grid = grid.T.reset_index(drop=True)
@@ -53,6 +55,20 @@ def tidy(raw: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
         body = body.iloc[1:]
         notes.append("Units were in their own row and were joined to the headers.")
 
+    # Some certificates have one analytical method per column. Treat only the
+    # leading metadata block as special, so a later sample ID remains a sample.
+    while len(body) and body.iloc[0, 0].casefold() in {"analysis method", "detection limit", "dl"}:
+        label, *values = body.iloc[0].tolist()
+        if label.casefold() == "analysis method":
+            for i, method in enumerate(values, start=1):
+                spec = parse_header(header[i])
+                if method and spec and spec[1] and not spec[2]:
+                    header[i] = f"{method}_{header[i]}"
+            notes.append("Analysis methods were attached to the assay headers.")
+        else:
+            notes.append("Detection limits are metadata. The wide CSV retains explicit < and > bounds.")
+        body = body.iloc[1:]
+
     table = pd.DataFrame(body.values, columns=range(len(header)))
     # The sample ID column is the non-assay column named like one, or the fullest one.
     others = [i for i, h in enumerate(header) if parse_header(h) is None]
@@ -65,6 +81,8 @@ def tidy(raw: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     header[id_col] = "SampleID"
     table = table[keep]
     table.columns = [header[i] or f"column_{i}" for i in keep]
+    if table.columns.has_duplicates:
+        return pd.DataFrame(), ["Skipped ambiguous sheet with repeated headers. Select one block."]
     table = table[table["SampleID"] != ""]
     dropped = table["SampleID"].str.fullmatch(r"(?i)total|sum|mean|average|min|max|dl|detection limit")
     if dropped.any():
@@ -90,6 +108,8 @@ def main() -> None:
         table, notes = tidy(raw)
         for note in notes:
             print("  -", note)
+        if table.empty:
+            continue
         out = args.out / f"{re.sub(r'[^A-Za-z0-9_-]+', '_', str(name))}.csv"
         table.to_csv(out, index=False)
         res = parse_lab_csv(out, batch_id=out.stem, method_code=args.method)
