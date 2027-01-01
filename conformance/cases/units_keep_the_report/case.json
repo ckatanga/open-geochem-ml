@@ -1,0 +1,11 @@
+{
+  "about": "Values convert to ppm. The reported text and unit stay.",
+  "batch_id": "GOLD-1",
+  "method_code": "LAB-4A",
+  "expected": [
+    {"line": 2, "column": "Cu_%", "sample_id": "A", "analyte": "Cu", "method_code": "LAB-4A", "raw_value": "1.532", "raw_unit": "wt%", "status": "reported", "qualifier": "=", "value_ppm": 15320},
+    {"line": 2, "column": "Au (ppb)", "sample_id": "A", "analyte": "Au", "method_code": "LAB-4A", "raw_value": "25", "raw_unit": "ppb", "status": "reported", "qualifier": "=", "value_ppm": 0.025},
+    {"line": 2, "column": "Ag g/t", "sample_id": "A", "analyte": "Ag", "method_code": "LAB-4A", "raw_value": "3.1", "raw_unit": "g/t", "status": "reported", "qualifier": "=", "value_ppm": 3.1},
+    {"line": 2, "column": "Zn mg/kg", "sample_id": "A", "analyte": "Zn", "method_code": "LAB-4A", "raw_value": "88", "raw_unit": "mg/kg", "status": "reported", "qualifier": "=", "value_ppm": 88}
+  ]
+}

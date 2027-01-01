@@ -16,8 +16,13 @@ both on uncensored pairs only.
 import numpy as np
 import pandas as pd
 
-from open_geochem_ml.qaqc import MAX_RELATIVE_DIFFERENCE, QAQCType
-from open_geochem_ml.sample_metadata import SampleType
+from open_geochem_ml.core.samples import SampleType
+from open_geochem_ml.policies.qaqc import (
+    MAX_RELATIVE_DIFFERENCE,
+    MIN_DUPLICATE_PAIRS,
+    REQUIRED_SHARE,
+    QAQCType,
+)
 
 DUPLICATE_KIND = {
     SampleType.DUPLICATE.value: QAQCType.FIELD_DUPLICATE.value,
@@ -25,8 +30,7 @@ DUPLICATE_KIND = {
 }
 # HARD is half the relative difference used for single pairs, so these match those defaults.
 HARD_LIMITS = {kind.value: limit / 2 for kind, limit in MAX_RELATIVE_DIFFERENCE.items()}
-REQUIRED_SHARE = 0.90
-MIN_PAIRS_PER_BIN = 10
+MIN_PAIRS_PER_BIN = MIN_DUPLICATE_PAIRS
 TH_GROUP_SIZE = 11
 TH_MIN_PAIRS = 50
 # For normal errors, median |a - b| = 0.6745 * sqrt(2) * sd, so sd = 1.0483 * median |a - b|.

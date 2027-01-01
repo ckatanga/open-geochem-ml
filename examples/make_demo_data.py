@@ -67,6 +67,19 @@ def main() -> None:
         ]
         rows[job] += [[std, "5060", "251.0", "4.10", "101"], [blk, str(blank), "<0.5", "0.05", "<5"], [dup, f"{float(parent[1]) * 1.03:.0f}", *parent[2:]]]
 
+    # The follow-up batches carry their own controls. Without them nothing supports the ore grades.
+    for job, batch, crm, std, blank, scale in (
+        ("JOB3", ore, "SYN-CRM-2", ["2.016"], ["<0.001"], 1.01), ("JOB4", aqua, "SYN-CRM-1", ["3460", "2.50"], ["2", "<0.01"], 1.02),
+    ):
+        parent = batch[5]
+        samples += [
+            [f"{job}_STD", "SYNTHETIC", "crm", "", "", "", "", "", "", crm, "", ""],
+            [f"{job}_BLK", "SYNTHETIC", "blank", "", "", "", "", "", "", "", "", ""],
+            [f"{job}_DUP", "SYNTHETIC", "pulp_duplicate", "", "", "", "", "", "", "", parent[0], ""],
+        ]
+        digits = 3 if job == "JOB3" else 0
+        batch += [[f"{job}_STD", *std], [f"{job}_BLK", *blank], [f"{job}_DUP", f"{float(parent[1]) * scale:.{digits}f}", *parent[2:]]]
+
     write("samples.csv", ["sample_id", "project_id", "sample_type", "latitude", "longitude", "elevation_m",
                           "hole_id", "from_m", "to_m", "crm_id", "parent_sample_id", "lithology_code"], samples)
     header = ["SampleID", "Cu_ppm", "Co_ppm", "Fe_%", "Au (ppb)"]
@@ -79,8 +92,9 @@ def main() -> None:
         ["SYN-OG", "Synthetic Lab", "4_acid", "ICP-OES", 20, "true"],
         ["SYN-AR", "Synthetic Lab", "aqua_regia", "ICP-MS", 50, "false"],
     ])
-    write("crms.csv", ["crm_id", "element", "certified_ppm", "sd_ppm"],
-          [["SYN-CRM-1", "Cu", 5000, 100], ["SYN-CRM-1", "Co", 250, 8]])
+    write("crms.csv", ["crm_id", "element", "certified_ppm", "sd_ppm", "method_code"],
+          [["SYN-CRM-1", "Cu", 5000, 100, "SYN-4A"], ["SYN-CRM-1", "Co", 250, 8, "SYN-4A"],
+           ["SYN-CRM-1", "Cu", 3500, 90, "SYN-AR"], ["SYN-CRM-2", "Cu", 20000, 300, "SYN-OG"]])
     write("blank_limits.csv", ["element", "max_ppm"], [["Cu", 10], ["Co", 5], ["Fe", 1000], ["Au", 0.02]])
     write("truth.csv", ["sample_id", "Cu_ppm", "Co_ppm", "Fe_ppm", "Au_ppm"], truth)
 

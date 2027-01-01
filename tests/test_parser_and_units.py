@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from open_geochem_ml.assay_long import AssayQualifier, ConcentrationUnit
-from open_geochem_ml.generic_csv import parse_lab_csv, parse_raw_value
-from open_geochem_ml.units import convert_to_ppm, parse_header, parse_unit
+from open_geochem_ml.core.lab_csv import parse_lab_csv, parse_raw_value
+from open_geochem_ml.core.results import AssayQualifier, ConcentrationUnit
+from open_geochem_ml.core.units import convert_to_ppm, parse_header, parse_unit
 
 
 @pytest.mark.parametrize(
@@ -73,6 +73,11 @@ PPM, PCT = ConcentrationUnit.PPM, ConcentrationUnit.WT_PCT
         ("Fe_wt.%", ("Fe", PCT, None)),
         ("SiO2 (%)", ("SiO2", PCT, None)),
         ("Cu", ("Cu", None, None)),
+        ("TCu_%", ("Cu", PCT, None)),
+        ("ASCu_%", ("CuAS", PCT, None)),
+        ("ASCo_ppm", ("CoAS", PPM, None)),
+        ("Cu_ME-ICP61_ppm", ("Cu", PPM, "ME-ICP61")),
+        ("Cu recovery %", None),
         ("Depth_m", None),
         ("Sr87_ratio", None),
         ("Moisture_%", None),

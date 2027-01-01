@@ -1,0 +1,80 @@
+# Assay evidence record 0.1
+
+**Status: draft.** One implementation exists, and no laboratory, regulator or company has adopted it. Expect changes before 1.0.
+
+This is a profile for passing laboratory results between programs without losing what the laboratory said. It is not a new standard for samples, maps or block models. [Related standards](docs/related-standards.md) explains what it builds on.
+
+## The record
+
+A record is a folder of Parquet files and a `manifest.json`.
+
+| File | One row is | Layer |
+|---|---|---|
+| `results` | One lab cell | Fact |
+| `samples` | One sample, including standards, blanks and duplicates | Fact |
+| `batch_links` | A corrected batch and the batch it supersedes | Fact |
+| `decisions` | The value chosen for a sample and analyte, with the reason, the policy and the results used | Decision |
+| `states` | What became of one lab cell | Decision |
+| `qc` | One check on a standard, blank or duplicate | Decision |
+| `methods`, `crm_certificates`, `blank_limits` | What a policy needs in order to run again | Reference |
+
+The manifest holds `spec`, `spec_version`, `licence`, `confidentiality`, the full `policy`, and the row count and SHA-256 of every file.
+
+## A result
+
+[`spec/result.schema.json`](spec/result.schema.json) is the exact definition.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `result_id` | Yes | Unique in the record |
+| `sample_id`, `sample_role` | Yes | The sample, and whether it is routine, a control, or undescribed |
+| `batch_id` | Yes | Lab job or certificate |
+| `analyte`, `method_code` | Yes | What was measured, and how. Acid-soluble copper is `CuAS` |
+| `raw_value`, `raw_unit` | Yes | The cell as delivered |
+| `status` | Yes | `reported`, `not_reported` or `unreadable` |
+| `qualifier`, `value_ppm` | When reported | `=`, `<` or `>`, and the number in ppm. With `<` or `>` the number is a limit |
+| `repeat_no` | No | 1 for the first result, 2 and up for repeats |
+| `lab_name`, `digestion`, `instrument`, `near_total` | Recommended | Needed to compare laboratories and to tell partial from total |
+| `source_file`, `source_sha256`, `source_row`, `source_column` | Recommended | The cell it came from. Required for L0 |
+
+## States
+
+| State | Meaning |
+|---|---|
+| `used` | Part of a chosen value |
+| `not_preferred` | A higher-ranked method was used |
+| `conflict` | Contradicts another result |
+| `batch_rejected` | The policy rejected its batch |
+| `follow_up_withheld` | The batch that triggered this follow-up was rejected |
+| `replaced_by_reassay` | A clean re-assay was used instead |
+| `superseded` | A corrected certificate reports it again |
+| `control` | A standard, blank or duplicate |
+| `no_value` | A blank cell, a lab code or unreadable text |
+| `no_sample_metadata` | Nobody described the sample |
+
+## Conformance
+
+| Level | What it proves |
+|---|---|
+| L0 Preserve | Every cell matches the lab's own file, and none was left behind |
+| L1 Structure | Required tables and fields are present and valid, and no file changed after the manifest was written |
+| L2 Meaning | Numbers, units and qualifiers follow from the reported text |
+| L3 Lineage | Every link resolves, and every result has exactly one state |
+| L4 Reproduce | The stated policy gives the same decisions again, from the record alone |
+
+```bash
+geochem-ml record my-record --db my.duckdb --licence "CC BY 4.0" --confidentiality public
+geochem-ml validate my-record --sources lab-files/
+```
+
+L0 needs the original files, so without them it is reported as not tested, never as passed. The [test certificates](conformance/README.md) let any other reader check itself without Python.
+
+Conformance says the record is faithful and complete. It does not say the laboratory was accurate, and it does not make data JORC, NI 43-101 or SAMREC compliant.
+
+## Not covered yet
+
+- Detection limits are known only where the lab printed `<` or `>`. Limits stated elsewhere on a certificate are not read.
+- A follow-up assay is linked to its parent by sample and analyte, not by an explicit field.
+- There is no field for sample preparation, uncertainty, accreditation or a persistent sample ID such as IGSN.
+- The manifest is not signed. Hashes show that a file changed after the manifest was written, not who wrote it.
+- Only wide CSV files are read. Laboratory APIs and fixed-width SIF files need adapters.

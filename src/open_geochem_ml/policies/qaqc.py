@@ -20,6 +20,9 @@ MAX_RELATIVE_DIFFERENCE = {QAQCType.FIELD_DUPLICATE: 0.30, QAQCType.PULP_DUPLICA
 # Near the detection limit a lab cannot tell 2 ppm from 4 ppm, so a flat relative limit fails
 # good pairs there. Duplicates may also differ by this many detection limits, when one is known.
 DUPLICATE_DL_ALLOWANCE = 2.0
+# Duplicates are judged as a set. One poor pair says more about the rock than about the batch.
+REQUIRED_SHARE = 0.90
+MIN_DUPLICATE_PAIRS = 10
 
 
 class CRMCertificate(BaseModel):
@@ -68,6 +71,9 @@ class QAQCBatch(BaseModel):
         None, description="CRMs only: True when the result passed but lies beyond 2 SD."
     )
     analyzed_date: Optional[date] = None
+    result_id: Optional[str] = Field(None, description="The lab result that was judged.")
+    warning_z: float = Field(CRM_WARNING_Z, gt=0.0)
+    dl_allowance: float = Field(DUPLICATE_DL_ALLOWANCE, ge=0.0)
 
     @model_validator(mode="after")
     def compute_qaqc_metrics(self) -> "QAQCBatch":
@@ -81,7 +87,7 @@ class QAQCBatch(BaseModel):
         if self.qaqc_type == QAQCType.CRM:
             if self.z_score is not None:
                 self.pass_flag = abs(self.z_score) <= (self.tolerance or MAX_CRM_Z)
-                self.warn_flag = self.pass_flag and abs(self.z_score) > CRM_WARNING_Z
+                self.warn_flag = self.pass_flag and abs(self.z_score) > self.warning_z
         elif self.qaqc_type == QAQCType.BLANK:
             limit = self.tolerance
             if limit is None and self.lower_dl is not None:
@@ -97,11 +103,11 @@ class QAQCBatch(BaseModel):
         Largest acceptable gap between a duplicate and its original, in ppm.
 
         The relative limit applies to the pair's mean grade. With a known detection limit, a
-        fixed allowance of DUPLICATE_DL_ALLOWANCE detection limits is added, so the limit
+        fixed allowance of dl_allowance detection limits is added, so the limit
         loosens near detection and tends to the relative limit at higher grades. This follows
         the linear error model of Thompson and Howarth: sd = s0 + k * grade.
         """
         relative = self.tolerance or MAX_RELATIVE_DIFFERENCE[self.qaqc_type]
         mean = (self.measured_val + self.expected_val) / 2
-        floor = DUPLICATE_DL_ALLOWANCE * self.lower_dl if self.lower_dl else 0.0
+        floor = self.dl_allowance * self.lower_dl if self.lower_dl else 0.0
         return relative * mean + floor

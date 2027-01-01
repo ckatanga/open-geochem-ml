@@ -32,6 +32,11 @@ class AssayRaw(BaseModel):
     unit: ConcentrationUnit
     repeat_no: int = Field(1, ge=1, description="1 for the first result, 2+ for repeats in a file.")
 
+    source_file: Optional[str] = Field(None, description="Name of the file the lab delivered.")
+    source_sha256: Optional[str] = Field(None, description="Hash of that file, so the cell can be proven.")
+    source_row: Optional[int] = Field(None, ge=1, description="Line in the file. The header is line 1.")
+    source_column: Optional[str] = Field(None, description="Column header exactly as delivered.")
+
     lower_dl: Optional[float] = Field(None, ge=0.0, description="Lower detection limit in 'unit'.")
     upper_dl: Optional[float] = Field(None, gt=0.0, description="Upper detection limit in 'unit'.")
 
@@ -53,3 +58,26 @@ class AssayRaw(BaseModel):
             if self.numeric_value > self.lower_dl:
                 raise ValueError("Below-DL numeric value cannot exceed lower_dl.")
         return self
+
+
+class ResultStatus(str, Enum):
+    REPORTED = "reported"  # the lab gave a number or a limit
+    NOT_REPORTED = "not_reported"  # a blank cell or a lab code such as NSS
+    UNREADABLE = "unreadable"  # text that cannot be read as a result without guessing
+
+
+class Unmeasured(BaseModel):
+    """A cell with no usable number. It is evidence too: 'insufficient sample' is not 'never assayed'."""
+
+    assay_id: str = Field(..., min_length=1)
+    sample_id: str = Field(..., min_length=1)
+    batch_id: str = Field(..., min_length=1)
+    method_code: str = Field(..., min_length=1)
+    element: str = Field(..., min_length=1, max_length=6)
+    raw_value: str
+    raw_unit: ConcentrationUnit
+    status: ResultStatus
+    source_file: Optional[str] = None
+    source_sha256: Optional[str] = None
+    source_row: Optional[int] = Field(None, ge=1)
+    source_column: Optional[str] = None

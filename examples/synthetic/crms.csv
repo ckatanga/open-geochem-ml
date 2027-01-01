@@ -1,3 +1,5 @@
-crm_id,element,certified_ppm,sd_ppm
-SYN-CRM-1,Cu,5000,100
-SYN-CRM-1,Co,250,8
+crm_id,element,certified_ppm,sd_ppm,method_code
+SYN-CRM-1,Cu,5000,100,SYN-4A
+SYN-CRM-1,Co,250,8,SYN-4A
+SYN-CRM-1,Cu,3500,90,SYN-AR
+SYN-CRM-2,Cu,20000,300,SYN-OG

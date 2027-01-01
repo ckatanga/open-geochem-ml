@@ -1,0 +1,12 @@
+{
+  "about": "A column without a unit is reported and not loaded.",
+  "batch_id": "GOLD-1",
+  "method_code": "LAB-4A",
+  "columns_not_loaded": [
+    "Cu",
+    "Depth_m"
+  ],
+  "expected": [
+    {"line": 2, "column": "Zn_ppm", "sample_id": "A", "analyte": "Zn", "method_code": "LAB-4A", "raw_value": "88", "raw_unit": "ppm", "status": "reported", "qualifier": "=", "value_ppm": 88}
+  ]
+}

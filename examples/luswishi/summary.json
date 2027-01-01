@@ -1,0 +1,142 @@
+{
+  "dataset": "10.17632/bdtfd4ksrr.1",
+  "source_sha256": {
+    "Drill hole coordinates.docx": "928c7f51989cced610dcf8d771292ab29d202bf1860682f0275ad33edd9f910b",
+    "Drill logs.xlsx": "a6fa4f6b4bd3036b8f876c7bdaf7daba7e54c51f82e6211a82eb1c47ed2fed10",
+    "Garnet line profiles.xlsx": "26c5b9fdd3c4536e1372851ab8e2518e75e16ae64e48031aaca0208ed4c71ef7",
+    "Major minerals_all.xlsx": "bb6a4259f8b5d962e6b98805a9c8f07970d4dd2263cfe9abb7770f68425592b3",
+    "Whole rock geochemical data.xlsx": "154f0500edd54b6ba72ea441aa7720583fe1726992e98bf585b97ef5fc8d6d3f"
+  },
+  "location_source": "10.1016/j.jafrearsci.2021.104349 Table 1",
+  "project": "LUSWISHI",
+  "collars": 19,
+  "log_rows": 270,
+  "log_hole_matches": {
+    "exact": 10,
+    "format": 7,
+    "unresolved": 2
+  },
+  "unresolved_log_ids": [
+    "CZC00D11",
+    "MP40"
+  ],
+  "unresolved_log_rows": 25,
+  "rows_with_gap": [
+    66,
+    179
+  ],
+  "rows_with_overlap": [
+    164,
+    211,
+    212,
+    250,
+    251,
+    252,
+    253,
+    254
+  ],
+  "end_depth_mismatches": [
+    {
+      "hole_id": "LCP-MUJI-DH0003",
+      "end_minus_total_m": 0.1
+    },
+    {
+      "hole_id": "CL102",
+      "end_minus_total_m": -12.67
+    },
+    {
+      "hole_id": "CL87",
+      "end_minus_total_m": -21.39
+    }
+  ],
+  "samples": 6,
+  "sampled_holes": 4,
+  "report": "A19-15556",
+  "source_result_cells": 126,
+  "whole_rock_results": 102,
+  "below_detection": 11,
+  "cuo_below_detection": 3,
+  "excluded_fields": [
+    "Fe2O3-recalculated",
+    "LOI2",
+    "Total",
+    "Total2"
+  ],
+  "mineral_results": 3158,
+  "mineral_only_samples": [
+    "D485"
+  ],
+  "mineral_results_without_units": 192,
+  "inspector": [
+    "Units were in their own row and were joined to the headers.",
+    "Detection limits are metadata. The wide CSV retains explicit < and > bounds.",
+    "Analysis methods were attached to the assay headers."
+  ],
+  "warnings": [
+    "17 batch/element/method combination(s) have no usable QA/QC pass or an inconclusive control: ['A19-15556/Al2O3/FUS-XRF', 'A19-15556/CaO/FUS-XRF', 'A19-15556/Co3O4/FUS-XRF', 'A19-15556/Cr2O3/FUS-XRF', 'A19-15556/CuO/FUS-XRF', 'A19-15556/Fe2O3T/FUS-XRF']",
+    "Collar coordinates only. WGS84 UTM zone 35S is inferred from the region.",
+    "Sample depths are points. Interval boundaries and 3D sample locations are unknown.",
+    "Unresolved log IDs are kept separate. Check log_review.csv for depth differences.",
+    "CuO is copper oxide. No elemental Cu assay is present.",
+    "Amphibole has no explicit unit. D485 has no corresponding whole-rock result."
+  ],
+  "lab_controls": {
+    "passed": 0,
+    "failed": 0,
+    "not_judged": 0,
+    "crm_beyond_2sd": 0
+  },
+  "methods_used": {
+    "Al2O3": {
+      "FUS-XRF": 6
+    },
+    "CaO": {
+      "FUS-XRF": 6
+    },
+    "Co3O4": {
+      "FUS-XRF": 6
+    },
+    "Cr2O3": {
+      "FUS-XRF": 6
+    },
+    "CuO": {
+      "FUS-XRF": 6
+    },
+    "Fe2O3T": {
+      "FUS-XRF": 6
+    },
+    "FeO": {
+      "TITR": 6
+    },
+    "K2O": {
+      "FUS-XRF": 6
+    },
+    "LOI": {
+      "GRAV": 6
+    },
+    "MgO": {
+      "FUS-XRF": 6
+    },
+    "MnO": {
+      "FUS-XRF": 6
+    },
+    "Na2O": {
+      "FUS-XRF": 6
+    },
+    "NiO": {
+      "FUS-XRF": 6
+    },
+    "P2O5": {
+      "FUS-XRF": 6
+    },
+    "SiO2": {
+      "FUS-XRF": 6
+    },
+    "TiO2": {
+      "FUS-XRF": 6
+    },
+    "V2O5": {
+      "FUS-XRF": 6
+    }
+  }
+}

@@ -11,20 +11,25 @@ from pydantic import BaseModel, ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from open_geochem_ml import precision as grade_precision
-from open_geochem_ml.compositional import centered_log_ratio, impute_censored
-from open_geochem_ml.duckdb_store import GeochemStore, UpsertResult
-from open_geochem_ml.generic_csv import parse_lab_csv
-from open_geochem_ml.methods import AnalyticalMethod
-from open_geochem_ml.qaqc import BlankLimit, CRMCertificate
-from open_geochem_ml.sample_metadata import Sample
+from open_geochem_ml.apps.compositional import centered_log_ratio, impute_censored
+from open_geochem_ml.apps.desurvey import Survey
+from open_geochem_ml.core.lab_csv import parse_lab_csv
+from open_geochem_ml.core.methods import AnalyticalMethod
+from open_geochem_ml.core.samples import Sample
+from open_geochem_ml.core.units import ACID_SOLUBLE
+from open_geochem_ml.policies import precision as grade_precision
+from open_geochem_ml.policies.checks import batch_status
+from open_geochem_ml.policies.policy import DEFAULT, Policy
+from open_geochem_ml.policies.qaqc import BlankLimit, CRMCertificate
+from open_geochem_ml.store import GeochemStore, UpsertResult
 
 app = typer.Typer(
     name="geochem-ml",
-    help="Standardize geochemical assay data into ML-ready DuckDB and GeoParquet datasets.",
+    help="Turn lab assay files into an open record that any program can read and anyone can check.",
     no_args_is_help=True,
 )
 console = Console()
+POLICY_OPTION = typer.Option(None, "--policy", help="JSON policy file. Leave out for the built-in defaults.")
 DB_OPTION = typer.Option(Path("data/open_geochem.duckdb"), "--db", help="Path to DuckDB file.")
 
 
@@ -54,9 +59,9 @@ def _read_models(path: Path, model: type[BaseModel]) -> tuple[list, list[str]]:
     return items, errors
 
 
-def _show_errors(errors: list[str], what: str) -> None:
+def _show_errors(errors: list[str], what: str, outcome: str = "failed validation and were not loaded:") -> None:
     if errors:
-        _warn(f"{len(errors)} {what} failed validation and were not loaded:")
+        _warn(f"{len(errors)} {what} {outcome}")
         for err in errors[:5]:
             console.print("  -", err, markup=False, highlight=False)
         if len(errors) > 5:
@@ -80,15 +85,19 @@ def ingest(
     methods_csv: Optional[Path] = typer.Option(None, "--methods", help="Analytical methods CSV with rank_priority."),
     crms_csv: Optional[Path] = typer.Option(None, "--crms", help="Certified reference values CSV, in ppm."),
     blanks_csv: Optional[Path] = typer.Option(None, "--blank-limits", help="Highest acceptable blank values CSV, in ppm."),
+    surveys_csv: Optional[Path] = typer.Option(None, "--surveys", help="Downhole surveys CSV: hole_id, depth_m, azimuth_deg, dip_deg (negative down)."),
     assays_csv: Optional[Path] = typer.Option(None, "--assays", help="Wide-format lab assay CSV."),
     batch_id: Optional[str] = typer.Option(None, "--batch-id", help="Lab batch. Required with --assays."),
     method_code: Optional[str] = typer.Option(None, "--method", help="Method code. Required with --assays."),
+    supersedes: Optional[str] = typer.Option(None, "--supersedes", help="Batch that this corrected certificate replaces. Both are kept."),
     sample_id_col: str = typer.Option("SampleID", "--sample-id-col", help="Sample ID column in the assay CSV."),
     normalize_ppm: bool = typer.Option(True, "--normalize-ppm/--keep-units", help="Store assays in ppm."),
 ) -> None:
     """Validate and load samples, methods, reference materials and lab assays."""
-    if not any((samples_csv, methods_csv, crms_csv, blanks_csv, assays_csv)):
-        raise _fail("Provide at least one of --samples, --methods, --crms, --blank-limits or --assays.")
+    if not any((samples_csv, methods_csv, crms_csv, blanks_csv, surveys_csv, assays_csv)):
+        raise _fail("Provide at least one of --samples, --methods, --crms, --blank-limits, --surveys or --assays.")
+    if supersedes and not assays_csv:
+        raise _fail("--supersedes needs --assays.")
     if assays_csv and not (batch_id and method_code):
         raise _fail("--assays needs --batch-id and --method, so results cannot overwrite another batch.")
 
@@ -99,6 +108,7 @@ def ingest(
                 (methods_csv, AnalyticalMethod, "Methods", store.upsert_methods),
                 (crms_csv, CRMCertificate, "Reference values", store.upsert_certificates),
                 (blanks_csv, BlankLimit, "Blank limits", store.upsert_blank_limits),
+                (surveys_csv, Survey, "Surveys", store.upsert_surveys),
             ):
                 if path:
                     items, errors = _read_models(path, model)
@@ -107,25 +117,41 @@ def ingest(
 
             if assays_csv:
                 res = parse_lab_csv(assays_csv, batch_id, method_code, sample_id_col, normalize_ppm)
-                saved = store.upsert_assays(res.records)
+                saved = store.add_assays(res.records, res.unmeasured, supersedes)
                 _report("Assays", saved)
                 console.print(f"  {res.skipped_missing} missing, {res.repeats} repeat result(s) kept separately.")
-                if saved.changed:
-                    _warn(f"{saved.changed} stored assay(s) were replaced by different values.")
+                if supersedes:
+                    console.print(f"  {batch_id} supersedes {supersedes}. Both stay in the record.")
                 if res.missing_unit_columns:
                     _warn(f"No unit in the header, so NOT loaded: {res.missing_unit_columns}")
                 if res.ignored_columns:
                     _warn(f"Not assay columns, so ignored: {res.ignored_columns}")
-                _show_errors(res.errors, "assay cell(s)")
+                _show_errors(res.errors, "assay cell(s)", "could not be read as a result. They are kept as text and not used:")
         except (ValueError, OSError) as exc:
             raise _fail(str(exc)) from exc
 
 
+def _policy(path: Optional[Path]) -> Policy:
+    if path is None:
+        return DEFAULT
+    try:
+        return Policy.from_file(path)
+    except (ValueError, OSError) as exc:
+        raise _fail(f"{path}: {exc}") from exc
+
+
 @app.command()
-def qaqc(db: Path = DB_OPTION) -> None:
-    """Judge every CRM, blank and duplicate. Exits with code 2 if any fail."""
+def policy(file: Optional[Path] = POLICY_OPTION) -> None:
+    """Print a policy as JSON. Save it, give it your own id and version, and change the rules."""
+    print(json.dumps(_policy(file).record(), indent=2))
+
+
+@app.command()
+def qaqc(db: Path = DB_OPTION, policy_file: Optional[Path] = POLICY_OPTION) -> None:
+    """Judge every CRM, blank and duplicate, then each batch. Exits with code 2 if a batch fails."""
+    rules = _policy(policy_file)
     with _open(db) as store:
-        res = store.run_qaqc()
+        res = store.run_qaqc(rules)
     if res.empty:
         _warn("No QA/QC results. Load samples with type crm, blank, duplicate or pulp_duplicate.")
         return
@@ -147,7 +173,14 @@ def qaqc(db: Path = DB_OPTION) -> None:
     console.print(table)
     failed = int(res["pass_flag"].eq(False).sum())
     console.print(f"{len(res)} checks, {failed} failed, {int(warned.sum())} CRM result(s) beyond 2 SD.")
-    if failed:
+    status = batch_status(res, rules)
+    bad = status[status["status"] == "failed"]
+    for r in bad.itertuples():
+        console.print(f"[red]FAILED[/red] {r.batch_id} {r.element} {r.method_code}: {r.reason}", highlight=False)
+    review = int(status["duplicates_to_review"].sum())
+    if review:
+        _warn(f"{review} duplicate pair(s) outside limits, too few or too rare to fail a batch. Review them.")
+    if len(bad):
         raise typer.Exit(code=2)
 
 
@@ -157,6 +190,7 @@ def precision(
     element: Optional[str] = typer.Option(None, "--element", help="Limit to one element."),
     edges: Optional[str] = typer.Option(None, "--edges", help="Grade bin edges in ppm, e.g. '100,1000,10000'."),
     bins: int = typer.Option(4, "--bins", help="Equal-count grade bins, when --edges is not given."),
+    policy_file: Optional[Path] = POLICY_OPTION,
 ) -> None:
     """Grade-dependent duplicate precision: HARD by grade bin and a Thompson-Howarth fit."""
     with _open(db) as store:
@@ -171,7 +205,11 @@ def precision(
     except ValueError as exc:
         raise _fail(f"--edges must be numbers separated by commas: {edges}") from exc
 
-    binned = grade_precision.hard_by_grade(pairs, edges=cuts, n_bins=bins)
+    rules = _policy(policy_file)
+    binned = grade_precision.hard_by_grade(
+        pairs, edges=cuts, n_bins=bins, limits={k.value: v / 2 for k, v in rules.duplicate_limits.items()},
+        required_share=rules.duplicate_required_share, min_pairs=rules.duplicate_min_pairs,
+    )
     table = Table("Element", "Method", "Type", "Grade bin (ppm)", "Pairs", "Median HARD", "90th pct", "Limit", "Within", "Result")
     for r in binned.itertuples():
         flag = "too few pairs" if pd.isna(r.pass_flag) else ("pass" if r.pass_flag else "[red]FAIL[/red]")
@@ -199,15 +237,18 @@ def export(
     db: Path = DB_OPTION,
     project_id: Optional[str] = typer.Option(None, "--project", help="Export a single project_id."),
     exclude_below_dl: bool = typer.Option(False, "--exclude-below-dl", help="Leave below-detection values blank."),
-    failed_qaqc: str = typer.Option("warn", "--failed-qaqc", help="'warn' keeps assays from failed QA/QC, 'exclude' drops them."),
+    failed_qaqc: Optional[str] = typer.Option(None, "--failed-qaqc", help="'exclude' drops assays from failed batches, with their follow-ups. 'require-pass' also drops unproven batches and failed duplicates. 'warn' keeps them for diagnosis."),
+    conflicts: Optional[str] = typer.Option(None, "--conflicts", help="'exclude' quarantines contradictory values; 'warn' keeps them for diagnosis."),
     include_qc: bool = typer.Option(False, "--include-qc", help="Keep standards, blanks and duplicates in the output."),
     allow_unranked: bool = typer.Option(False, "--allow-unranked", help="Let methods without a distinct rank compete, by code order."),
+    policy_file: Optional[Path] = POLICY_OPTION,
 ) -> None:
     """Export a GeoParquet feature table with a decisions file and an audit."""
+    rules = _policy(policy_file)
     with _open(db) as store:
         try:
             res = store.export_ml_geoparquet(
-                output, project_id, exclude_below_dl, include_qc, failed_qaqc, allow_unranked  # type: ignore[arg-type]
+                output, project_id, exclude_below_dl, include_qc, failed_qaqc, allow_unranked, conflicts, rules  # type: ignore[arg-type]
             )
         except ValueError as exc:
             raise _fail(str(exc)) from exc
@@ -215,6 +256,56 @@ def export(
     console.print(f"  Every choice is explained in {res.decisions_path.name}. Summary in {res.audit_path.name}.")
     for w in res.warnings:
         _warn(w)
+
+
+@app.command()
+def record(
+    folder: Path = typer.Argument(..., help="Folder for the record."),
+    db: Path = DB_OPTION,
+    project_id: Optional[str] = typer.Option(None, "--project", help="Record a single project_id."),
+    policy_file: Optional[Path] = POLICY_OPTION,
+    licence: str = typer.Option("All rights reserved", "--licence", help="Who may use the data, e.g. 'CC BY 4.0'."),
+    confidentiality: str = typer.Option("private", "--confidentiality", help="e.g. 'private', 'public' or 'private until 2030-01-01'."),
+    allow_unranked: bool = typer.Option(False, "--allow-unranked", help="Let methods without a distinct rank compete, by code order."),
+) -> None:
+    """Write the full evidence record: every lab cell, every decision and the policy behind it."""
+    from open_geochem_ml.reproduce import save_record
+
+    rules = _policy(policy_file)
+    with _open(db) as store:
+        try:
+            path = save_record(store, folder, project_id, rules, licence, confidentiality, allow_unranked)
+        except ValueError as exc:
+            raise _fail(str(exc)) from exc
+    rows = json.loads(path.read_text(encoding="utf-8"))["files"]["results.parquet"]["rows"]
+    console.print(f"[green]✓[/green] {rows} lab cells -> {folder} ({confidentiality}, policy {rules.name})")
+
+
+@app.command()
+def validate(
+    folder: Path = typer.Argument(..., help="Folder with an assay evidence record."),
+    sources: Optional[Path] = typer.Option(None, "--sources", help="Folder with the lab's original files, to prove every cell."),
+) -> None:
+    """Check a record from any program against the specification. Exits with code 2 if a level fails."""
+    from open_geochem_ml.reproduce import validate_record
+
+    if not (folder / "manifest.json").exists():
+        raise _fail(f"No manifest.json in {folder}")
+    try:
+        levels = validate_record(folder, sources)
+    except (ValueError, KeyError, OSError, duckdb.Error) as exc:
+        raise _fail(f"The record cannot be read: {exc}") from exc
+    for r in levels:
+        verdict = "[yellow]not tested[/yellow]" if r.passed is None else ("[green]pass[/green]" if r.passed else "[red]FAIL[/red]")
+        console.print(f"{r.level:<14}", verdict)
+        for line in r.problems[:5]:
+            console.print("   -", line, markup=False, highlight=False)
+        if len(r.problems) > 5:
+            console.print(f"   ... and {len(r.problems) - 5} more")
+        for line in r.notes:
+            console.print("   note:", line, markup=False, highlight=False)
+    if any(r.passed is False for r in levels):
+        raise typer.Exit(code=2)
 
 
 @app.command()
@@ -249,6 +340,9 @@ def transform(
     if not input_parquet.exists():
         raise _fail(f"Input file not found: {input_parquet}")
     cols = [c.strip() for c in elements.split(",") if c.strip()]
+    for part, whole in ACID_SOLUBLE.items():
+        if {f"{part}_ppm", f"{whole}_ppm"} <= set(cols):
+            raise _fail(f"{part} is part of {whole}, so using both counts the same metal twice. Choose one.")
     gdf = gpd.read_parquet(input_parquet)
     absent = [c for c in cols if c not in gdf]
     if absent:
@@ -272,6 +366,47 @@ def transform(
     output_parquet.parent.mkdir(parents=True, exist_ok=True)
     clr.reset_index(drop=True).to_parquet(output_parquet, write_covering_bbox="bbox" not in clr)
     console.print(f"[green]✓[/green] {len(clr)} samples, {len(cols)} CLR features -> {output_parquet}")
+
+
+@app.command()
+def model(
+    features: Path = typer.Argument(..., help="GeoParquet file from `geochem-ml export`, with drill intervals."),
+    target: str = typer.Option("Cu_ppm", "--target", help="Grade column to predict."),
+    cutoff: float = typer.Option(..., "--cutoff", help="Ore cutoff in ppm, e.g. 5000 for 0.5%."),
+    block: float = typer.Option(500.0, "--block", help="Block size in metres for the step-out split."),
+    folds: int = typer.Option(5, "--folds", min=2, help="Cross-validation folds."),
+    report: Optional[Path] = typer.Option(None, "--report", help="Write the scores to a JSON file."),
+) -> None:
+    """Score a baseline ore model on unseen holes, against inverse-distance weighting."""
+    from open_geochem_ml.apps.baseline import evaluate_baseline
+
+    if not features.exists():
+        raise _fail(f"Input file not found: {features}")
+    gdf = gpd.read_parquet(features)
+    absent = [c for c in (target, "cv_group", "mid_elev_m") if c not in gdf]
+    if absent:
+        raise _fail(f"Columns not in {features.name}: {absent}")
+    try:
+        res = evaluate_baseline(gdf, target, cutoff, folds=folds, block_m=block)
+    except ImportError as exc:
+        raise _fail('This command needs scikit-learn: python -m pip install "open-geochem-ml[ml]"') from exc
+    except ValueError as exc:
+        raise _fail(str(exc)) from exc
+    about = res.scores.attrs
+    console.print(f"{about['n_intervals']} intervals, {about['n_holes']} holes, {about['ore_share']:.1%} at or above {cutoff:g} ppm.")
+    table = Table("Held out", "Predictor", "Average precision", "Range over repeats", "ROC AUC", "Ore found in top 10%")
+    for r in res.scores.itertuples():
+        table.add_row(r.split, r.predictor, f"{r.average_precision:.3f}", f"{r.lowest:.3f} to {r.highest:.3f}", f"{r.roc_auc:.3f}", f"{r.capture_top_10pct:.0%}")
+    console.print(table)
+    console.print(f"A random guess scores {about['ore_share']:.3f} average precision and finds 10% of ore.")
+    for split, g in res.gain.items():
+        if split != "random":
+            verdict = "better than" if g["low"] > 0 else ("worse than" if g["high"] < 0 else "not clearly different from")
+            console.print(f"By {split}: the model is {verdict} {g['rival']} ({g['gain']:+.3f}, 95% interval {g['low']:+.3f} to {g['high']:+.3f}).")
+    _warn("The random split leaks: neighbouring intervals sit on both sides. Do not quote it.")
+    if report:
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps({**about, "cutoff_ppm": cutoff, "block_m": block, "scores": res.scores.to_dict("records"), "gain": res.gain}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

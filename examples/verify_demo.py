@@ -7,12 +7,12 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-from open_geochem_ml.checks import evaluate
-from open_geochem_ml.generic_csv import parse_lab_csv
-from open_geochem_ml.methods import AnalyticalMethod
-from open_geochem_ml.qaqc import BlankLimit, CRMCertificate
-from open_geochem_ml.resolve import resolve, to_ppm
-from open_geochem_ml.sample_metadata import Sample
+from open_geochem_ml.core.lab_csv import parse_lab_csv
+from open_geochem_ml.core.methods import AnalyticalMethod
+from open_geochem_ml.core.samples import Sample
+from open_geochem_ml.policies.checks import evaluate
+from open_geochem_ml.policies.qaqc import BlankLimit, CRMCertificate
+from open_geochem_ml.policies.resolve import resolve, to_ppm
 
 DATA = Path(__file__).resolve().parent / "synthetic"
 
