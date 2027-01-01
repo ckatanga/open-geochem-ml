@@ -15,11 +15,11 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from pyproj import Transformer
 
-from open_geochem_ml.duckdb_store import GeochemStore
-from open_geochem_ml.generic_csv import parse_lab_csv
-from open_geochem_ml.methods import AnalyticalMethod
-from open_geochem_ml.sample_metadata import Sample
-from open_geochem_ml.units import convert_to_ppm, parse_header
+from open_geochem_ml.core.lab_csv import parse_lab_csv
+from open_geochem_ml.core.methods import AnalyticalMethod
+from open_geochem_ml.core.samples import Sample
+from open_geochem_ml.core.units import convert_to_ppm, parse_header
+from open_geochem_ml.store import GeochemStore
 
 if __package__:
     from .inspect_lab_table import tidy
@@ -321,7 +321,7 @@ def build(source: Path, out: Path) -> dict:
     with GeochemStore(out / "luswishi.duckdb") as store:
         store.upsert_samples(samples)
         store.upsert_methods(methods)
-        store.upsert_assays(assays)
+        store.add_assays(assays)
         for name, frame in items.items():
             frame.to_csv(out / f"{name}.csv", index=False)
             store.con.register("context_table", frame)

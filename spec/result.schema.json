@@ -1,0 +1,255 @@
+{
+  "$defs": {
+    "AssayQualifier": {
+      "enum": [
+        "=",
+        "<",
+        ">"
+      ],
+      "title": "AssayQualifier",
+      "type": "string"
+    },
+    "ConcentrationUnit": {
+      "enum": [
+        "ppm",
+        "ppb",
+        "wt%",
+        "g/t",
+        "mg/kg"
+      ],
+      "title": "ConcentrationUnit",
+      "type": "string"
+    },
+    "ResultStatus": {
+      "enum": [
+        "reported",
+        "not_reported",
+        "unreadable"
+      ],
+      "title": "ResultStatus",
+      "type": "string"
+    },
+    "SampleRole": {
+      "enum": [
+        "routine",
+        "crm",
+        "blank",
+        "field_duplicate",
+        "pulp_duplicate",
+        "unknown"
+      ],
+      "title": "SampleRole",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One lab cell. This model is the specification of a row in results.parquet.",
+  "properties": {
+    "result_id": {
+      "description": "Unique in the record. Decisions point to it.",
+      "minLength": 1,
+      "title": "Result Id",
+      "type": "string"
+    },
+    "sample_id": {
+      "description": "Sample identifier as the laboratory received it.",
+      "minLength": 1,
+      "title": "Sample Id",
+      "type": "string"
+    },
+    "sample_role": {
+      "$ref": "#/$defs/SampleRole",
+      "description": "What the sample is for."
+    },
+    "batch_id": {
+      "description": "Lab job or certificate number.",
+      "minLength": 1,
+      "title": "Batch Id",
+      "type": "string"
+    },
+    "analyte": {
+      "description": "Element, oxide or fraction. Acid-soluble copper is CuAS, never Cu.",
+      "minLength": 1,
+      "title": "Analyte",
+      "type": "string"
+    },
+    "method_code": {
+      "description": "Lab method code as reported.",
+      "minLength": 1,
+      "title": "Method Code",
+      "type": "string"
+    },
+    "repeat_no": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "1 for the first result, 2 and up for repeats in a batch.",
+      "title": "Repeat No"
+    },
+    "raw_value": {
+      "description": "The cell exactly as delivered, without surrounding spaces.",
+      "title": "Raw Value",
+      "type": "string"
+    },
+    "raw_unit": {
+      "$ref": "#/$defs/ConcentrationUnit",
+      "description": "Unit the laboratory reported in."
+    },
+    "status": {
+      "$ref": "#/$defs/ResultStatus",
+      "description": "Whether the cell holds a result."
+    },
+    "qualifier": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AssayQualifier"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "'<' and '>' make value_ppm a limit, not a measurement."
+    },
+    "value_ppm": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The number in ppm. Empty unless status is 'reported'.",
+      "title": "Value Ppm"
+    },
+    "lab_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended.",
+      "title": "Lab Name"
+    },
+    "digestion": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended. Needed to tell partial from total.",
+      "title": "Digestion"
+    },
+    "instrument": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended.",
+      "title": "Instrument"
+    },
+    "near_total": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended. False for partial digests and leaches.",
+      "title": "Near Total"
+    },
+    "source_file": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended. File the laboratory delivered.",
+      "title": "Source File"
+    },
+    "source_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended. Hash of that file.",
+      "title": "Source Sha256"
+    },
+    "source_row": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended. Line in the file; the header is line 1.",
+      "title": "Source Row"
+    },
+    "source_column": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recommended. Column header as delivered.",
+      "title": "Source Column"
+    }
+  },
+  "required": [
+    "result_id",
+    "sample_id",
+    "sample_role",
+    "batch_id",
+    "analyte",
+    "method_code",
+    "raw_value",
+    "raw_unit",
+    "status"
+  ],
+  "title": "ResultRecord",
+  "type": "object"
+}

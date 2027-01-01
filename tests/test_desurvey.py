@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from open_geochem_ml.desurvey import hole_offsets
+from open_geochem_ml.apps.desurvey import hole_offsets
 
 
 def test_straight_hole() -> None:

@@ -1,12 +1,20 @@
 import csv
+import hashlib
+import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from open_geochem_ml.assay_long import AssayQualifier, AssayRaw, ConcentrationUnit
-from open_geochem_ml.units import convert_to_ppm, parse_header
+from open_geochem_ml.core.results import (
+    AssayQualifier,
+    AssayRaw,
+    ConcentrationUnit,
+    ResultStatus,
+    Unmeasured,
+)
+from open_geochem_ml.core.units import convert_to_ppm, parse_header
 
 # Optional qualifier (< or >), then a number. '.005' is accepted.
 VALUE_PATTERN = re.compile(r"^\s*([<>]?)\s*((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*$")
@@ -18,6 +26,7 @@ MISSING_CODES = {"", "-", "--", "na", "n/a", "nss", "is", "i.s.", "snr", "lnr", 
 @dataclass
 class ParseResult:
     records: list[AssayRaw] = field(default_factory=list)
+    unmeasured: list[Unmeasured] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     skipped_missing: int = 0
     ignored_columns: list[str] = field(default_factory=list)
@@ -60,13 +69,16 @@ def parse_lab_csv(
 
     A method named in the column header ('Au-AA23 Au ppm') overrides method_code.
     Columns that are not assays are listed in ignored_columns. Analytes without a unit
-    are listed in missing_unit_columns and are not loaded.
+    are listed in missing_unit_columns and are not loaded. Every other cell ends up in records or in
+    unmeasured, with the file hash, line and column it came from.
     """
     result = ParseResult()
     path = Path(csv_path)
     seen: Counter[tuple[str, str, str]] = Counter()
 
-    with path.open(mode="r", encoding="utf-8-sig", newline="") as f:
+    content = path.read_bytes()
+    digest = hashlib.sha256(content).hexdigest()
+    with io.StringIO(content.decode("utf-8-sig"), newline="") as f:
         reader = csv.DictReader(f)
         if not reader.fieldnames or sample_id_col not in reader.fieldnames:
             raise ValueError(f"Required sample ID column '{sample_id_col}' not found in {path.name}")
@@ -86,7 +98,8 @@ def parse_lab_csv(
             else:
                 assay_columns[col] = (header[0], header[1], header[2] or method_code)
 
-        for row_idx, row in enumerate(reader, start=2):
+        for row in reader:
+            row_idx = reader.line_num
             sample_id = (row.get(sample_id_col) or "").strip()
             if not sample_id:
                 result.errors.append(f"Row {row_idx}: Missing {sample_id_col}")
@@ -94,10 +107,20 @@ def parse_lab_csv(
 
             for col, (element, orig_unit, method) in assay_columns.items():
                 raw_val = row.get(col) or ""
+                source = dict(source_file=path.name, source_sha256=digest, source_row=row_idx, source_column=col)
+
+                def keep(status: ResultStatus, text=raw_val, src=source, sid=sample_id, el=element, m=method, u=orig_unit) -> None:
+                    cell = f"{src['source_row']}:{src['source_column']}"
+                    result.unmeasured.append(Unmeasured(
+                        assay_id="|".join([batch_id, sid, el, m, f"cell {cell}"]), sample_id=sid, batch_id=batch_id,
+                        method_code=m, element=el, raw_value=text.strip(), raw_unit=u, status=status, **src,
+                    ))
+
                 try:
                     parsed = parse_raw_value(raw_val)
                     if parsed is None:
                         result.skipped_missing += 1
+                        keep(ResultStatus.NOT_REPORTED)
                         continue
 
                     qualifier, num_val = parsed
@@ -125,11 +148,13 @@ def parse_lab_csv(
                             qualifier=qualifier,
                             unit=out_unit,
                             repeat_no=repeat,
+                            **source,
                             lower_dl=num_val if qualifier == AssayQualifier.BELOW_DL else None,
                             upper_dl=num_val if qualifier == AssayQualifier.ABOVE_DL else None,
                         )
                     )
                 except ValueError as exc:
+                    keep(ResultStatus.UNREADABLE)
                     result.errors.append(f"Row {row_idx} ({sample_id}, {col}='{raw_val}'): {exc}")
 
     return result

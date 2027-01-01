@@ -12,6 +12,10 @@ python examples/real_kola_qaqc.py
 
 Copper-nickel sulphide deposit in the Duluth Complex, Minnesota. Files come from the [PyGSLIB tutorial](https://github.com/opengeostat/pygslib) (MIT licence). The run loads 23,690 intervals and 70,669 copper, nickel and sulphur assays, with downhole surveys. 23,685 intervals have copper.
 
+### Does the evidence record hold at this size?
+
+All 71,070 lab cells, including 401 blanks, pass the five [conformance levels](../SPEC.md#conformance), and every decision is reproduced from the record alone. The source cells are checked against the CSV that the script prepares from the download, where 32-bit rounding is removed, not against an original lab certificate. None is public for this deposit.
+
 ### How much does a 1% cap lose?
 
 These are real grades with a simulated upper limit, because the source has no over-range codes.

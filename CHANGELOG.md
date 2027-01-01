@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0
+
+The project is now an open evidence record for lab results first, and a toolkit second. See [PRINCIPLES.md](PRINCIPLES.md) and [SPEC.md](SPEC.md).
+
+Breaking changes:
+
+- Modules moved into `core`, `policies` and `apps`, for example `open_geochem_ml.policies.resolve`. Core may not import the other two.
+- Stored lab results can no longer be replaced. Different results under a stored batch ID are refused; use `--supersedes` with a new batch ID. `GeochemStore.upsert_assays` is now `add_assays`.
+
+Additions:
+
+- Every result records its source file, hash, line and column. Blank cells, lab codes and unreadable text are kept instead of only counted.
+- `geochem-ml record` and `geochem-ml validate`: a portable record and five levels of checks, including a replay of every decision.
+- Policies: all QA/QC and selection rules in one versioned, replaceable file. `--policy` and `geochem-ml policy`.
+- Every lab result ends in one named state.
+- Eight hand-written test certificates that other programs can use, and a JSON Schema for a result.
+
+Default values and exported grades are unchanged from 0.5.0. Databases from 0.3 to 0.5 still open, but their results have no source cell recorded.
+
 ## 0.5.0
 
 Brings together three branches: the Luswishi Dome study, the 0.4.0 fixes and the 0.3.1 hardening rules. Where the two sets of QA/QC rules differed:
@@ -39,7 +58,7 @@ Additions:
 
 ## 0.3.0
 
-- Package layout: code in `src/open_geochem_ml`, tests in `tests/`, the synthetic example in `examples/`, guides in `docs/`. Module names drop the `geochem_` prefix, so imports are now `from open_geochem_ml.resolve import resolve`.
+- Package layout: code in `src/open_geochem_ml`, tests in `tests/`, the synthetic example in `examples/`, guides in `docs/`. Module names drop the `geochem_` prefix, so imports are now `from open_geochem_ml.policies.resolve import resolve`.
 - GitHub Actions runs lint, the benchmark check, the tests and the demo on Python 3.10, 3.12 and 3.13.
 - QA/QC: CRM results beyond 2 SD pass with a warning. Duplicates allow two detection limits on top of the relative limit when a detection limit is known.
 - New `geochem-ml precision` command: HARD by grade bin and a Thompson–Howarth fit.

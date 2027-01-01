@@ -9,15 +9,16 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-from open_geochem_ml import precision
-from open_geochem_ml.assay_long import AssayRaw
-from open_geochem_ml.checks import STATUS_KEYS, batch_status, evaluate
-from open_geochem_ml.desurvey import Survey, place_intervals
-from open_geochem_ml.methods import AnalyticalMethod
-from open_geochem_ml.qaqc import BlankLimit, CRMCertificate, QAQCBatch
-from open_geochem_ml.resolve import apply_qaqc, resolve, to_ppm
-from open_geochem_ml.sample_metadata import QC_SAMPLE_TYPES, Sample
-from open_geochem_ml.units import ACID_SOLUBLE
+from open_geochem_ml.apps.desurvey import Survey, place_intervals
+from open_geochem_ml.core.methods import AnalyticalMethod
+from open_geochem_ml.core.results import AssayRaw, Unmeasured
+from open_geochem_ml.core.samples import QC_SAMPLE_TYPES, Sample
+from open_geochem_ml.core.units import ACID_SOLUBLE
+from open_geochem_ml.policies import precision
+from open_geochem_ml.policies.checks import STATUS_KEYS, batch_status, evaluate
+from open_geochem_ml.policies.policy import DEFAULT, Policy
+from open_geochem_ml.policies.qaqc import BlankLimit, CRMCertificate, QAQCBatch
+from open_geochem_ml.policies.resolve import RESULT_SEPARATOR, apply_qaqc, resolve, to_ppm
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}
@@ -29,7 +30,6 @@ GRID_DEGREES = 0.01  # about 1.1 km, used to group surface samples for validatio
 TABLES: dict[str, tuple[type[BaseModel], tuple[str, ...]]] = {
     "samples": (Sample, ("sample_id",)),
     "methods": (AnalyticalMethod, ("method_code",)),
-    "assays_raw": (AssayRaw, ("assay_id",)),
     "crm_certificates": (CRMCertificate, ("crm_id", "element", "method_code")),
     "blank_limits": (BlankLimit, ("element", "method_code")),
     "surveys": (Survey, ("hole_id", "depth_m")),
@@ -53,7 +53,17 @@ SCHEMA_SQL = """
         method_code VARCHAR NOT NULL, element VARCHAR NOT NULL,
         raw_value VARCHAR NOT NULL, raw_unit VARCHAR NOT NULL,
         numeric_value DOUBLE NOT NULL, qualifier VARCHAR NOT NULL, unit VARCHAR NOT NULL,
-        repeat_no INTEGER NOT NULL, lower_dl DOUBLE, upper_dl DOUBLE
+        repeat_no INTEGER NOT NULL, lower_dl DOUBLE, upper_dl DOUBLE,
+        source_file VARCHAR, source_sha256 VARCHAR, source_row INTEGER, source_column VARCHAR
+    );
+    CREATE TABLE IF NOT EXISTS unmeasured (
+        assay_id VARCHAR PRIMARY KEY, sample_id VARCHAR NOT NULL, batch_id VARCHAR NOT NULL,
+        method_code VARCHAR NOT NULL, element VARCHAR NOT NULL,
+        raw_value VARCHAR NOT NULL, raw_unit VARCHAR NOT NULL, status VARCHAR NOT NULL,
+        source_file VARCHAR, source_sha256 VARCHAR, source_row INTEGER, source_column VARCHAR
+    );
+    CREATE TABLE IF NOT EXISTS batch_links (
+        batch_id VARCHAR NOT NULL, supersedes VARCHAR NOT NULL, PRIMARY KEY (batch_id, supersedes)
     );
     CREATE TABLE IF NOT EXISTS crm_certificates (
         crm_id VARCHAR NOT NULL, element VARCHAR NOT NULL,
@@ -73,7 +83,7 @@ SCHEMA_SQL = """
         element VARCHAR NOT NULL, method_code VARCHAR, sample_id VARCHAR, crm_id VARCHAR,
         expected_val DOUBLE NOT NULL, expected_sd DOUBLE, measured_val DOUBLE NOT NULL,
         lower_dl DOUBLE, tolerance DOUBLE, z_score DOUBLE, pass_flag BOOLEAN, warn_flag BOOLEAN,
-        analyzed_date DATE
+        analyzed_date DATE, result_id VARCHAR
     );
 """
 
@@ -87,6 +97,20 @@ class UpsertResult:
     @property
     def total(self) -> int:
         return self.new + self.changed + self.unchanged
+
+
+@dataclass
+class Decided:
+    """What a policy makes of the evidence."""
+
+    samples: pd.DataFrame
+    evidence: pd.DataFrame  # every lab result in scope, unchanged
+    decisions: pd.DataFrame  # one chosen value per sample and element
+    judged: pd.DataFrame  # the same plus conflicts that were left out
+    states: pd.Series  # what became of each lab result, by evidence row
+    qaqc: pd.DataFrame
+    summary: dict
+    warnings: list[str]
 
 
 @dataclass
@@ -122,8 +146,13 @@ class GeochemStore:
                 "Load the original lab files into a new database."
             )
         self.con.execute(SCHEMA_SQL)
-        # QA/QC results are rebuilt on every run, so older databases only need the new column.
-        self.con.execute("ALTER TABLE qaqc_results ADD COLUMN IF NOT EXISTS warn_flag BOOLEAN")
+        # Older databases only need the new columns. Their results have no source cell recorded.
+        for table, column in (
+            ("qaqc_results", "warn_flag BOOLEAN"), ("qaqc_results", "result_id VARCHAR"),
+            ("assays_raw", "source_file VARCHAR"), ("assays_raw", "source_sha256 VARCHAR"),
+            ("assays_raw", "source_row INTEGER"), ("assays_raw", "source_column VARCHAR"),
+        ):
+            self.con.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column}")
         if row[0] is None:
             self.con.execute("INSERT INTO schema_info VALUES (?)", [SCHEMA_VERSION])
         elif row[0] != SCHEMA_VERSION:
@@ -140,9 +169,9 @@ class GeochemStore:
 
     def _upsert(self, table: str, items: Iterable[BaseModel]) -> UpsertResult:
         frame = self._frame(table, items)
-        if frame.empty:
-            return UpsertResult()
-        keys = TABLES[table][1]
+        return UpsertResult() if frame.empty else self._upsert_frame(table, frame, TABLES[table][1])
+
+    def _upsert_frame(self, table: str, frame: pd.DataFrame, keys: tuple[str, ...]) -> UpsertResult:
         if table in ("crm_certificates", "blank_limits"):
             frame["method_code"] = frame["method_code"].fillna("")
         repeated = frame.duplicated(list(keys), keep=False)
@@ -179,8 +208,69 @@ class GeochemStore:
     def upsert_surveys(self, surveys: Iterable[Survey]) -> UpsertResult:
         return self._upsert("surveys", surveys)
 
-    def upsert_assays(self, assays: Iterable[AssayRaw]) -> UpsertResult:
-        return self._upsert("assays_raw", assays)
+    def add_assays(
+        self, assays: Iterable[AssayRaw], unmeasured: Iterable[Unmeasured] = (), supersedes: Optional[str] = None
+    ) -> UpsertResult:
+        """
+        Store lab results permanently. Loading the same results again changes nothing.
+
+        A batch that is already stored cannot be given different results for the same sample,
+        element and method: nothing is loaded and the difference is reported. A corrected
+        certificate gets its own batch ID and names the batch it supersedes, so both remain.
+        """
+        frames = {"assays_raw": self._frame("assays_raw", assays), "unmeasured": self._frame("unmeasured", unmeasured)}
+        for name, frame in frames.items():
+            if frame["assay_id"].duplicated().any():
+                raise ValueError(f"Duplicate keys in the data for '{name}': {frame.loc[frame['assay_id'].duplicated(), 'assay_id'].head(3).tolist()}")
+        group, evidence = ["batch_id", "sample_id", "element", "method_code"], ["raw_value", "raw_unit"]
+        incoming = pd.concat([f[group + evidence] for f in frames.values()])
+        if incoming.empty:
+            return UpsertResult()
+        batches = incoming["batch_id"].unique().tolist()
+        if supersedes is not None:
+            known = {x[0] for x in self.con.execute("SELECT batch_id FROM assays_raw UNION SELECT batch_id FROM unmeasured").fetchall()}
+            if supersedes not in known:
+                raise ValueError(f"Batch '{supersedes}' is not in the database, so it cannot be superseded.")
+            if supersedes in batches:
+                raise ValueError("A corrected certificate needs its own batch ID, different from the one it supersedes.")
+        columns = ", ".join(group + evidence)
+        stored = self.con.execute(
+            f"SELECT {columns} FROM assays_raw WHERE batch_id IN (SELECT unnest($1)) "
+            f"UNION ALL SELECT {columns} FROM unmeasured WHERE batch_id IN (SELECT unnest($1))", [batches]
+        ).df()
+
+        def readings(frame: pd.DataFrame) -> dict:
+            out: dict[tuple, list] = {}
+            for *key, value, unit in frame[group + evidence].itertuples(index=False, name=None):
+                out.setdefault(tuple(key), []).append((value, unit))
+            return {k: sorted(v) for k, v in out.items()}
+
+        old, new = readings(stored), readings(incoming)
+        changed = [k for k, v in new.items() if k in old and old[k] != v]
+        if changed:
+            k = changed[0]
+            raise ValueError(
+                f"{len(changed)} result(s) differ from what batch '{k[0]}' already holds, e.g. {k[1]} {k[2]}: stored "
+                f"{[v for v, _ in old[k]]}, new {[v for v, _ in new[k]]}. Nothing was loaded, because lab evidence is never "
+                "overwritten. Load a corrected certificate under its own batch ID with --supersedes."
+            )
+        total = UpsertResult()
+        self.con.execute("BEGIN")
+        try:
+            for name, frame in frames.items():
+                fresh = frame[[k not in old for k in frame[group].itertuples(index=False, name=None)]]
+                if len(fresh):
+                    self._upsert_frame(name, fresh, ("assay_id",))
+                if name == "assays_raw":
+                    total = UpsertResult(new=len(fresh), unchanged=len(frame) - len(fresh))
+            if supersedes is not None:
+                for batch in batches:
+                    self.con.execute("INSERT OR IGNORE INTO batch_links VALUES (?, ?)", [batch, supersedes])
+            self.con.execute("COMMIT")
+        except Exception:
+            self.con.execute("ROLLBACK")
+            raise
+        return total
 
     def upsert_methods(self, methods: Iterable[AnalyticalMethod]) -> UpsertResult:
         return self._upsert("methods", methods)
@@ -193,24 +283,42 @@ class GeochemStore:
 
     # ---------- QA/QC ----------
 
-    def run_qaqc(self) -> pd.DataFrame:
-        """Re-judge every CRM, blank and duplicate in the database and store the results."""
+    def insert_table(self, table: str, frame: pd.DataFrame) -> None:
+        """Copy rows from an evidence record into an empty table."""
+        columns = [c for c in self._columns(table) if c in frame.columns]
+        self.con.register("incoming_rows", frame[columns])
+        names = ", ".join(columns)
+        self.con.execute(f"INSERT INTO {table} ({names}) SELECT {names} FROM incoming_rows")
+        self.con.unregister("incoming_rows")
+
+    def _table(self, name: str) -> pd.DataFrame:
+        return self.con.execute(f"SELECT * FROM {name}").df()
+
+    def _superseded(self, assays: pd.DataFrame) -> pd.Series:
+        """True for results that a corrected certificate reports again, whatever it now says."""
+        keys = ["batch_id", "sample_id", "element", "method_code"]
+        reported = pd.concat([assays[keys], self._table("unmeasured")[keys]])
+        replaced = set()
+        for new, old in self.con.execute("SELECT batch_id, supersedes FROM batch_links").fetchall():
+            for row in reported[reported["batch_id"] == new].itertuples(index=False, name=None):
+                replaced.add((old, *row[1:]))
+        return pd.Series([k in replaced for k in assays[keys].itertuples(index=False, name=None)], index=assays.index, dtype=bool)
+
+    def run_qaqc(self, policy: Policy = DEFAULT) -> pd.DataFrame:
+        """Judge every CRM, blank and duplicate against a policy and store the results."""
+        assays = self._table("assays_raw")
         results = evaluate(
-            to_ppm(self.con.execute("SELECT * FROM assays_raw").df()),
-            self.con.execute("SELECT * FROM samples").df().astype(object),
-            self.con.execute("SELECT * FROM crm_certificates").df(),
-            self.con.execute("SELECT * FROM blank_limits").df(),
+            to_ppm(assays[~self._superseded(assays)]), self._table("samples").astype(object),
+            self._table("crm_certificates"), self._table("blank_limits"), policy,
         )
         self.con.execute("DELETE FROM qaqc_results")
         self.add_qaqc(results)
-        return self.con.execute("SELECT * FROM qaqc_results ORDER BY batch_id, element").df()
+        return self.con.execute("SELECT * FROM qaqc_results ORDER BY batch_id, element, method_code, sample_id, result_id").df()
 
     def duplicate_pairs(self) -> pd.DataFrame:
         """Every uncensored duplicate with its parent, for grade-dependent precision."""
-        return precision.duplicate_pairs(
-            to_ppm(self.con.execute("SELECT * FROM assays_raw").df()),
-            self.con.execute("SELECT * FROM samples").df().astype(object),
-        )
+        assays = self._table("assays_raw")
+        return precision.duplicate_pairs(to_ppm(assays[~self._superseded(assays)]), self._table("samples").astype(object))
 
     def add_qaqc(self, results: Iterable[QAQCBatch]) -> int:
         frame = self._frame("qaqc_results", results)
@@ -225,27 +333,17 @@ class GeochemStore:
 
     # ---------- export ----------
 
-    def export_ml_geoparquet(
-        self,
-        output_path: str | Path,
-        project_id: Optional[str] = None,
-        exclude_below_dl: bool = False,
-        include_qc: bool = False,
-        failed_qaqc: Literal["warn", "exclude", "require-pass"] = "exclude",
-        allow_unranked: bool = False,
-        conflicts: Literal["warn", "exclude"] = "exclude",
-    ) -> ExportResult:
+    def decide(
+        self, project_id: Optional[str] = None, policy: Policy = DEFAULT, *, exclude_below_dl: bool = False,
+        include_qc: bool = False, allow_unranked: bool = False,
+    ) -> "Decided":
         """
-        Write one row per sample with '<element>_ppm', its qualifier and its detection limit,
-        plus a decisions file that explains every chosen value and a JSON audit.
+        Apply a policy to the evidence. The evidence is read, never changed.
+
+        Returns the chosen values, the state of every lab result and the reasons for both.
         """
-        if failed_qaqc not in ("warn", "exclude", "require-pass"):
-            raise ValueError("failed_qaqc must be 'warn', 'exclude' or 'require-pass'.")
-        if conflicts not in ("warn", "exclude"):
-            raise ValueError("conflicts must be 'warn' or 'exclude'.")
-        out = Path(output_path)
         warnings: list[str] = []
-        qaqc = self.run_qaqc()
+        qaqc = self.run_qaqc(policy)
 
         # A fixed order, so that two exports of the same database are identical.
         samples = self.con.execute(
@@ -258,12 +356,24 @@ class GeochemStore:
             warnings.append(f"{len(orphans)} assayed sample(s) have no metadata and were left out, e.g. {orphans[:3]}")
 
         is_qc = samples["sample_type"].isin(QC_TYPES)
+        controls = set(samples.loc[is_qc, "sample_id"])
         if not include_qc:
             samples = samples[~is_qc]
-        assays = assays[assays["sample_id"].isin(samples["sample_id"])]
+        scope = assays["sample_id"].isin({*samples["sample_id"], *controls}) | (assays["sample_id"].isin(orphans) & (project_id is None))
+        evidence = assays[scope]
+        # Every result in scope ends in exactly one state, so nothing disappears silently.
+        states = pd.Series("not_preferred", index=evidence.index, dtype=object)
+        states[evidence["sample_id"].isin(controls)] = "control"
+        states[evidence["sample_id"].isin(orphans)] = "no_sample_metadata"
+        superseded = self._superseded(assays)
+        old = int((superseded & scope).sum())
+        states[superseded[scope]] = "superseded"
+        if old:
+            warnings.append(f"{old} result(s) were superseded by a corrected certificate. They stay in the record.")
+        assays = assays[assays["sample_id"].isin(samples["sample_id"]) & ~superseded].copy()
 
         methods = self.con.execute("SELECT * FROM methods").df()
-        status = batch_status(qaqc)
+        status = batch_status(qaqc, policy)
         verdict = dict(zip(status[STATUS_KEYS].itertuples(index=False, name=None), status["status"]))
         assays["qaqc"] = [
             verdict.get(k, "not_checked")
@@ -274,13 +384,18 @@ class GeochemStore:
         uncertain = [k for k in combos if verdict.get(k, "not_checked") == "not_checked" or info[k].inconclusive]
         imprecise = [k for k in combos if k in info and info[k].duplicates_to_review]
         rejected = assays["qaqc"] == "failed"
-        if failed_qaqc == "require-pass":
+        if policy.failed_batches == "require-pass":
             unproven = {*uncertain, *imprecise}
             rejected |= pd.Series([k in unproven for k in zip(*(assays[c] for c in STATUS_KEYS))], index=assays.index, dtype=bool)
         candidates = assays
-        assays, removed = apply_qaqc(assays, methods, rejected, drop=failed_qaqc != "warn")
+        assays, set_aside = apply_qaqc(assays, methods, rejected, drop=policy.failed_batches != "warn")
+        states[set_aside.index] = set_aside
+        removed = {
+            k: int((set_aside == code).sum())
+            for k, code in (("replaced", "replaced_by_reassay"), ("excluded", "batch_rejected"), ("withheld", "follow_up_withheld"))
+        }
         names = self._names([k for k in combos if verdict.get(k) == "failed"])
-        what = "failed or unproven QA/QC" if failed_qaqc == "require-pass" else "failed QA/QC"
+        what = "failed or unproven QA/QC" if policy.failed_batches == "require-pass" else "failed QA/QC"
         kept = int((assays["qaqc"] == "failed").sum())
         if removed["replaced"]:
             warnings.append(f"{removed['replaced']} assay(s) from {what} were replaced by a re-assay: {names}")
@@ -300,7 +415,7 @@ class GeochemStore:
                 f"inconclusive control: {self._names(uncertain)}"
             )
         if imprecise:
-            verb = "were left out" if failed_qaqc == "require-pass" else "were kept"
+            verb = "were left out" if policy.failed_batches == "require-pass" else "were kept"
             warnings.append(
                 f"Duplicates failed in {len(imprecise)} batch/element/method combination(s) without failing the "
                 f"batch. Their assays {verb}. Review sampling precision: {self._names(imprecise)}"
@@ -316,28 +431,31 @@ class GeochemStore:
             names = sorted({f"{b}/{e}" for b, e in zip(loose["batch_id"], loose["element"])})
             warnings.append(f"{len(loose)} blank result(s) could not be judged. Load blank limits for {names[:6]}")
 
-        decisions = resolve(assays, methods, allow_unranked=allow_unranked)
+        decisions = resolve(assays, methods, allow_unranked=allow_unranked, policy=policy)
+        by_id = pd.Series(evidence.index, index=evidence["assay_id"])
+
+        def mark(chosen: pd.DataFrame, state: str) -> None:
+            for ids in chosen["result_ids"]:
+                states[by_id[ids.split(RESULT_SEPARATOR)]] = state
+
+        mark(decisions, "used")
         if exclude_below_dl:
+            mark(decisions[decisions["qualifier"] == "<"], "below_detection_excluded")
             decisions = decisions[decisions["qualifier"] != "<"]
         if decisions.empty:
             raise ValueError("Nothing to export: no assays match the selected samples and options.")
 
         conflict_mask = decisions["reason"].str.contains("CONFLICT")
-        evidence = decisions.assign(included_in_features=~conflict_mask if conflicts == "exclude" else True)
+        judged = decisions.assign(included_in_features=~conflict_mask if policy.conflicts == "exclude" else True)
         if conflict_mask.any():
-            action = "excluded" if conflicts == "exclude" else "retained for diagnostic review"
+            action = "excluded" if policy.conflicts == "exclude" else "retained for diagnostic review"
             warnings.append(f"{int(conflict_mask.sum())} value(s) have contradictory results and were {action}. Search the decisions file for CONFLICT.")
-        if conflicts == "exclude":
+        if policy.conflicts == "exclude":
+            mark(decisions[conflict_mask], "conflict")
             decisions = decisions[~conflict_mask]
-        if decisions.empty:
-            # Keep the evidence even when nothing is safe to export.
-            out.parent.mkdir(parents=True, exist_ok=True)
-            path = out.with_suffix(".conflicts.csv")
-            evidence.to_csv(path, index=False)
-            raise ValueError(f"Nothing to export after excluding contradictory values; inspect {path.name}. Existing feature files were not changed.")
         shift = {}
-        if len(assays) < len(candidates) or len(decisions) < len(evidence):
-            before = resolve(candidates, methods, allow_unranked=True)
+        if len(assays) < len(candidates) or len(decisions) < len(judged):
+            before = resolve(candidates, methods, allow_unranked=True, policy=policy)
             if exclude_below_dl:
                 before = before[before["qualifier"] != "<"]
             shift = self._grade_shift(before, decisions)
@@ -358,6 +476,59 @@ class GeochemStore:
         mixed = kinds.groupby("element")["total"].nunique()
         if (mixed > 1).any():
             warnings.append(f"Partial and near-total digests are mixed across samples for {sorted(mixed.index[mixed > 1])}")
+
+        summary = {
+            "failed_qaqc_policy": policy.failed_batches,
+            "conflict_policy": policy.conflicts,
+            "policy": policy.record(),
+            "result_states": {k: int(n) for k, n in states.value_counts().sort_index().items()},
+            "assays_removed_by_qaqc": removed,
+            "unverified_qaqc_combinations": ["/".join(k) for k in uncertain],
+            "failed_duplicate_combinations": ["/".join(k) for k in imprecise],
+            "conflicting_values": int(conflict_mask.sum()),
+            "grade_shift": shift,
+            "failed_batches": status[status["status"] == "failed"].drop(columns="status").to_dict("records"),
+            "value_status": {
+                e: {s: int(n) for s, n in g["qaqc"].value_counts().items()} for e, g in decisions.groupby("element")
+            },
+            "qaqc": {
+                "passed": int(qaqc["pass_flag"].eq(True).sum()),
+                "failed": int(qaqc["pass_flag"].eq(False).sum()),
+                "not_judged": int(qaqc["pass_flag"].isna().sum()),
+                "crm_beyond_2sd": int(qaqc["warn_flag"].eq(True).sum()),
+            },
+        }
+        return Decided(samples, evidence, decisions, judged, states, qaqc, summary, warnings)
+
+    def export_ml_geoparquet(
+        self,
+        output_path: str | Path,
+        project_id: Optional[str] = None,
+        exclude_below_dl: bool = False,
+        include_qc: bool = False,
+        failed_qaqc: Optional[Literal["warn", "exclude", "require-pass"]] = None,
+        allow_unranked: bool = False,
+        conflicts: Optional[Literal["warn", "exclude"]] = None,
+        policy: Policy = DEFAULT,
+    ) -> ExportResult:
+        """
+        Write one row per sample with '<element>_ppm', its qualifier and its detection limit,
+        plus a decisions file that explains every chosen value and a JSON audit.
+
+        failed_qaqc and conflicts change those two rules of the policy for this export only.
+        """
+        policy = policy.with_changes(failed_batches=failed_qaqc, conflicts=conflicts)
+        out = Path(output_path)
+        decided = self.decide(
+            project_id, policy, exclude_below_dl=exclude_below_dl, include_qc=include_qc, allow_unranked=allow_unranked
+        )
+        samples, decisions, evidence, warnings = decided.samples, decided.decisions, decided.judged, decided.warnings
+        if decisions.empty:
+            # Keep the evidence even when nothing is safe to export.
+            out.parent.mkdir(parents=True, exist_ok=True)
+            path = out.with_suffix(".conflicts.csv")
+            evidence.to_csv(path, index=False)
+            raise ValueError(f"Nothing to export after excluding contradictory values; inspect {path.name}. Existing feature files were not changed.")
 
         wide = self._widen(decisions)
         table = samples.set_index("sample_id").join(wide, how="inner").reset_index()
@@ -389,23 +560,7 @@ class GeochemStore:
         audit = {
             "samples": len(gdf),
             "project": project_id,
-            "failed_qaqc_policy": failed_qaqc,
-            "conflict_policy": conflicts,
-            "assays_removed_by_qaqc": removed,
-            "unverified_qaqc_combinations": ["/".join(k) for k in uncertain],
-            "failed_duplicate_combinations": ["/".join(k) for k in imprecise],
-            "conflicting_values": int(conflict_mask.sum()),
-            "grade_shift": shift,
-            "failed_batches": status[status["status"] == "failed"].drop(columns="status").to_dict("records"),
-            "value_status": {
-                e: {s: int(n) for s, n in g["qaqc"].value_counts().items()} for e, g in decisions.groupby("element")
-            },
-            "qaqc": {
-                "passed": int(qaqc["pass_flag"].eq(True).sum()),
-                "failed": int(qaqc["pass_flag"].eq(False).sum()),
-                "not_judged": int(qaqc["pass_flag"].isna().sum()),
-                "crm_beyond_2sd": int(qaqc["warn_flag"].eq(True).sum()),
-            },
+            **decided.summary,
             "coverage": {e: int(n) for e, n in decisions["element"].value_counts().sort_index().items()},
             "methods_used": {
                 e: {m: int(n) for m, n in g["method_code"].value_counts().items()}

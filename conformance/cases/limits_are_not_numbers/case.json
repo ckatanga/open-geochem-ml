@@ -1,0 +1,11 @@
+{
+  "about": "A limit keeps its sign. Exactly 50 and below 50 are different results.",
+  "batch_id": "GOLD-1",
+  "method_code": "LAB-4A",
+  "expected": [
+    {"line": 2, "column": "Cu_ppm", "sample_id": "A", "analyte": "Cu", "method_code": "LAB-4A", "raw_value": "<50", "raw_unit": "ppm", "status": "reported", "qualifier": "<", "value_ppm": 50},
+    {"line": 3, "column": "Cu_ppm", "sample_id": "B", "analyte": "Cu", "method_code": "LAB-4A", "raw_value": "50", "raw_unit": "ppm", "status": "reported", "qualifier": "=", "value_ppm": 50},
+    {"line": 4, "column": "Cu_ppm", "sample_id": "C", "analyte": "Cu", "method_code": "LAB-4A", "raw_value": ">10000", "raw_unit": "ppm", "status": "reported", "qualifier": ">", "value_ppm": 10000},
+    {"line": 5, "column": "Cu_ppm", "sample_id": "D", "analyte": "Cu", "method_code": "LAB-4A", "raw_value": "< 0.5", "raw_unit": "ppm", "status": "reported", "qualifier": "<", "value_ppm": 0.5}
+  ]
+}

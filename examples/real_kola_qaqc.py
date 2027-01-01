@@ -18,7 +18,7 @@ import pandas as pd
 import pyreadr
 from real_babbitt import ROOT, fetch
 
-from open_geochem_ml.precision import duplicate_pairs, hard_by_grade, thompson_howarth
+from open_geochem_ml.policies.precision import duplicate_pairs, hard_by_grade, thompson_howarth
 
 DATA, OUT = ROOT / "real-data" / "kola", ROOT / "output" / "kola"
 SOURCE = "https://raw.githubusercontent.com/cran/StatDA/828bc95cda80edd448192fea1239e5d5e61982fd/data/"

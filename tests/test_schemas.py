@@ -1,9 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
-from open_geochem_ml.assay_long import AssayQualifier, AssayRaw, ConcentrationUnit
-from open_geochem_ml.qaqc import QAQCBatch, QAQCType
-from open_geochem_ml.sample_metadata import Sample, SampleType
+from open_geochem_ml.core.results import AssayQualifier, AssayRaw, ConcentrationUnit
+from open_geochem_ml.core.samples import Sample, SampleType
+from open_geochem_ml.policies.qaqc import QAQCBatch, QAQCType
 
 
 def test_sample_valid_drill_interval() -> None:

@@ -10,6 +10,8 @@ geochem-ml ingest --db my.duckdb --assays lab.csv --batch-id JOB_001 --method ME
 geochem-ml qaqc --db my.duckdb
 geochem-ml precision --db my.duckdb --element Cu --edges 100,1000,10000
 geochem-ml export features.parquet --db my.duckdb --project MY_PROJECT
+geochem-ml record my-record --db my.duckdb --project MY_PROJECT
+geochem-ml validate my-record --sources lab-files/
 geochem-ml transform features.parquet features_clr.parquet --elements "Cu_ppm,Co_ppm,Fe_ppm" --missing drop
 geochem-ml model features.parquet --target Cu_ppm --cutoff 5000
 geochem-ml trace SAMPLE_001 --element Cu --db my.duckdb
@@ -20,6 +22,29 @@ Use the headers in [samples.csv](../examples/synthetic/samples.csv), [methods.cs
 `surveys.csv` needs `hole_id`, `depth_m`, `azimuth_deg` and `dip_deg`. Dip is negative downwards, so a vertical hole is -90. Sample IDs must be unique across the database; loading one under a second project is refused. Hole IDs must be unique too, and that is not checked.
 
 Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS61_Cu_ppm`, `Cu_ME-ICP61_ppm` and `Au-AA23 Au ppm`. `TCu_%` is total copper and is stored as `Cu`. `ASCu_%` is acid-soluble copper and is stored as `CuAS`. A method in the header overrides `--method`. Columns that are not loaded are always listed.
+
+## Lab results are permanent
+
+Loading the same file twice changes nothing. Loading different results under a batch that is already stored is refused, and nothing is loaded. Give a corrected certificate its own batch ID:
+
+```bash
+geochem-ml ingest --db my.duckdb --assays corrected.csv --batch-id JOB_001-R1 --method ME-MS61 --supersedes JOB_001
+```
+
+Both stay in the database. The corrected results are used, and the old ones are marked `superseded`. Results the new file does not repeat stay in use.
+
+Blank cells, lab codes such as `NSS`, and text that cannot be read safely (`-0.5`, `1,250`, `bdl`) are kept as evidence with no value.
+
+## Use your own rules
+
+Every limit and default below belongs to a policy. Print the built-in one, save it, give it your own `id` and `version`, and change what you need:
+
+```bash
+geochem-ml policy > my-policy.json
+geochem-ml export features.parquet --db my.duckdb --policy my-policy.json
+```
+
+`qaqc`, `precision`, `export` and `record` all accept `--policy`. The name and full rules are written into the output. A changed policy cannot keep the name `default`.
 
 ## How a value is chosen
 

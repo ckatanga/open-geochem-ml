@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from open_geochem_ml.generic_csv import parse_lab_csv
-from open_geochem_ml.units import UNIT_ALIASES, parse_header
+from open_geochem_ml.core.lab_csv import parse_lab_csv
+from open_geochem_ml.core.units import UNIT_ALIASES, parse_header
 
 UNIT_CELL = re.compile(r"^\(?\s*(" + "|".join(re.escape(u) for u in UNIT_ALIASES) + r")\s*\)?$", re.I)
 

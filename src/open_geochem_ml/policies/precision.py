@@ -16,13 +16,13 @@ both on uncensored pairs only.
 import numpy as np
 import pandas as pd
 
-from open_geochem_ml.qaqc import (
+from open_geochem_ml.core.samples import SampleType
+from open_geochem_ml.policies.qaqc import (
     MAX_RELATIVE_DIFFERENCE,
     MIN_DUPLICATE_PAIRS,
     REQUIRED_SHARE,
     QAQCType,
 )
-from open_geochem_ml.sample_metadata import SampleType
 
 DUPLICATE_KIND = {
     SampleType.DUPLICATE.value: QAQCType.FIELD_DUPLICATE.value,

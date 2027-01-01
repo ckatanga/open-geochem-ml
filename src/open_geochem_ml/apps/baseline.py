@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from open_geochem_ml.desurvey import METRES_PER_DEGREE
+from open_geochem_ml.apps.desurvey import METRES_PER_DEGREE
 
 NEIGHBOURS = 12
 # Distances are measured twice: as they are, and with depth stretched so that neighbours come

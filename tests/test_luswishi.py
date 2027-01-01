@@ -11,7 +11,7 @@ import geopandas as gpd
 import pandas as pd
 import pytest
 
-from open_geochem_ml.units import parse_header
+from open_geochem_ml.core.units import parse_header
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "examples" / "run_luswishi.py"

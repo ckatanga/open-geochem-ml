@@ -36,6 +36,9 @@ def main() -> None:
     run("transform", OUT / "features.parquet", OUT / "features_clr.parquet",
         "--elements", "Cu_ppm,Co_ppm,Fe_ppm", "--missing", "drop")
 
+    run("record", OUT / "record", "--db", db, "--licence", "MIT", "--confidentiality", "public")
+    run("validate", OUT / "record", "--sources", DATA)
+
     truth = pd.read_csv(DATA / "truth.csv").set_index("sample_id")["Cu_ppm"]
     got = gpd.read_parquet(OUT / "features_diagnostic.parquet").set_index("sample_id")["Cu_ppm"]
     capped = got.clip(upper=10000)

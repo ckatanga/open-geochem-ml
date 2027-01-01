@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from open_geochem_ml.checks import evaluate
-from open_geochem_ml.precision import duplicate_pairs, hard_by_grade, thompson_howarth
-from open_geochem_ml.qaqc import QAQCBatch
+from open_geochem_ml.policies.checks import evaluate
+from open_geochem_ml.policies.precision import duplicate_pairs, hard_by_grade, thompson_howarth
+from open_geochem_ml.policies.qaqc import QAQCBatch
 
 
 def simulated(n: int, s0: float, k: float, seed: int = 1, kind: str = "pulp_duplicate"):

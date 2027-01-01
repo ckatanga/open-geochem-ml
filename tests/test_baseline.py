@@ -2,7 +2,7 @@ import geopandas as gpd
 import numpy as np
 import pytest
 
-from open_geochem_ml.baseline import _group_folds, capture, evaluate_baseline
+from open_geochem_ml.apps.baseline import _group_folds, capture, evaluate_baseline
 
 
 def holes(signal: bool, n: int = 60, depth: int = 20, seed: int = 1) -> gpd.GeoDataFrame:

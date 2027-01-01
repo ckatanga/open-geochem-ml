@@ -2,15 +2,9 @@
 
 import pandas as pd
 
-from open_geochem_ml.qaqc import (
-    BLANK_DL_MULTIPLE,
-    MAX_CRM_Z,
-    MIN_DUPLICATE_PAIRS,
-    REQUIRED_SHARE,
-    QAQCBatch,
-    QAQCType,
-)
-from open_geochem_ml.sample_metadata import SampleType
+from open_geochem_ml.core.samples import SampleType
+from open_geochem_ml.policies.policy import DEFAULT, Policy
+from open_geochem_ml.policies.qaqc import QAQCBatch, QAQCType
 
 DUPLICATE_KIND = {
     SampleType.DUPLICATE.value: QAQCType.FIELD_DUPLICATE,
@@ -19,7 +13,8 @@ DUPLICATE_KIND = {
 
 
 def evaluate(
-    assays: pd.DataFrame, samples: pd.DataFrame, certificates: pd.DataFrame, blank_limits: pd.DataFrame
+    assays: pd.DataFrame, samples: pd.DataFrame, certificates: pd.DataFrame, blank_limits: pd.DataFrame,
+    policy: Policy = DEFAULT,
 ) -> list[QAQCBatch]:
     """
     Build QA/QC results from assays on CRM, blank and duplicate samples. Assays need value_ppm.
@@ -52,6 +47,7 @@ def evaluate(
         common = dict(
             batch_id=a.batch_id, lab_job_id=a.batch_id, element=a.element,
             method_code=a.method_code, sample_id=a.sample_id, measured_val=a.value_ppm,
+            result_id=getattr(a, "assay_id", None), warning_z=policy.crm_warning_z, dl_allowance=policy.duplicate_dl_allowance,
         )
         if sample_type == SampleType.CRM.value:
             crm = info.at[a.sample_id, "crm_id"]
@@ -60,24 +56,24 @@ def evaluate(
                 continue  # the standard is not certified for this element
             result = QAQCBatch(
                 qaqc_type=QAQCType.CRM, crm_id=crm, expected_val=cert.certified_ppm,
-                expected_sd=cert.sd_ppm, **common,
+                expected_sd=cert.sd_ppm, tolerance=policy.crm_max_z, **common,
             )
             if a.qualifier != "=":
                 # A censored result can only fail if the entire accepted range is ruled out.
-                low = cert.certified_ppm - MAX_CRM_Z * cert.sd_ppm
-                high = cert.certified_ppm + MAX_CRM_Z * cert.sd_ppm
+                low = cert.certified_ppm - policy.crm_max_z * cert.sd_ppm
+                high = cert.certified_ppm + policy.crm_max_z * cert.sd_ppm
                 wrong = a.value_ppm <= low if a.qualifier == "<" else a.value_ppm >= high
                 result.z_score, result.pass_flag = None, False if wrong else None
                 result.warn_flag = None
         elif sample_type == SampleType.BLANK.value:
             dl = detection_limit(a)
             cap = ceilings.get((a.element, a.method_code)) or ceilings.get((a.element, ""))
+            threshold = cap if cap is not None else (policy.blank_dl_multiple * dl if dl is not None else None)
             result = QAQCBatch(
-                qaqc_type=QAQCType.BLANK, expected_val=0.0, lower_dl=dl, tolerance=cap, **common
+                qaqc_type=QAQCType.BLANK, expected_val=0.0, lower_dl=dl, tolerance=threshold, **common
             )
             # A bound is not a measured value. It proves a pass/fail only if
             # the entire feasible interval lies on one side of the blank limit.
-            threshold = cap if cap is not None else (BLANK_DL_MULTIPLE * dl if dl is not None else None)
             if a.qualifier == "<":
                 result.pass_flag = True if cap is not None and a.value_ppm <= cap else None
             elif a.qualifier == ">":
@@ -89,7 +85,7 @@ def evaluate(
             parent = originals.loc[key]
             result = QAQCBatch(
                 qaqc_type=DUPLICATE_KIND[sample_type], expected_val=parent["value_ppm"],
-                lower_dl=detection_limit(a), **common,
+                lower_dl=detection_limit(a), tolerance=policy.duplicate_limits[DUPLICATE_KIND[sample_type]], **common,
             )
             if a.qualifier != "=" or parent["qualifier"] != "=":
                 # Identical detection limits do not demonstrate duplicate precision.
@@ -102,12 +98,12 @@ STATUS_KEYS = ["batch_id", "element", "method_code"]
 DUPLICATE_TYPES = [kind.value for kind in DUPLICATE_KIND.values()]
 
 
-def batch_status(qaqc: pd.DataFrame) -> pd.DataFrame:
+def batch_status(qaqc: pd.DataFrame, policy: Policy = DEFAULT) -> pd.DataFrame:
     """
     One verdict per batch, element and method: 'passed', 'failed' or 'not_checked'.
 
     A failed standard or blank fails the batch. Pulp duplicates fail it only as a set: at least
-    MIN_DUPLICATE_PAIRS judged pairs, with fewer than REQUIRED_SHARE passing. Field duplicates
+    duplicate_min_pairs judged pairs, with fewer than duplicate_required_share passing. Field duplicates
     never fail it, because they mostly measure how uneven the ground is, not the laboratory.
     Failed pairs that do not fail the batch are counted in 'duplicates_to_review', and controls
     that could not be judged in 'inconclusive'.
@@ -122,8 +118,8 @@ def batch_status(qaqc: pd.DataFrame) -> pd.DataFrame:
         review = 0
         for kind, pairs in judged[judged["qaqc_type"].isin(DUPLICATE_TYPES)].groupby("qaqc_type"):
             share = float(pairs["pass_flag"].astype(bool).mean())
-            as_a_set = kind == QAQCType.PULP_DUPLICATE.value and len(pairs) >= MIN_DUPLICATE_PAIRS
-            if as_a_set and share < REQUIRED_SHARE:
+            as_a_set = kind == QAQCType.PULP_DUPLICATE.value and len(pairs) >= policy.duplicate_min_pairs
+            if as_a_set and share < policy.duplicate_required_share:
                 reasons.append(f"{share:.0%} of {len(pairs)} {kind} pairs within limits")
             else:
                 review += int(pairs["pass_flag"].eq(False).sum())

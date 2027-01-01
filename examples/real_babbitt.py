@@ -106,6 +106,8 @@ def main() -> None:
     run("ingest", "--db", db, "--samples", DATA / "samples.csv", "--surveys", DATA / "surveys.csv")
     run("ingest", "--db", db, "--assays", DATA / "assays.csv", "--batch-id", "BABBITT", "--method", "UNKNOWN")
     run("export", OUT / "features.parquet", "--db", db)
+    run("record", OUT / "record", "--db", db, "--licence", "MIT (PyGSLIB tutorial data)", "--confidentiality", "public")
+    run("validate", OUT / "record", "--sources", DATA)
     loss = capping_loss(gpd.read_parquet(OUT / "features.parquet").dropna(subset=["Cu_ppm"]))
     print("\nEffect of a 1% Cu cap on real grades\n" + json.dumps(loss, indent=2))
     (OUT / "capping.json").write_text(json.dumps(loss, indent=2), encoding="utf-8")
