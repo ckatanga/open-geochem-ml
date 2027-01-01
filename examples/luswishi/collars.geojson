@@ -1,0 +1,480 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CL87",
+        "hole_id_raw": "CL 87",
+        "easting_m": 517588,
+        "northing_m": 8626142,
+        "total_depth_m": 569.06,
+        "inclination_deg": -90,
+        "azimuth_deg": 0,
+        "elevation_m": 1336,
+        "source_row": 2,
+        "longitude": 27.16182609,
+        "latitude": -12.42773673,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 2
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.16182609,
+          -12.42773673
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CL89",
+        "hole_id_raw": "CL 89",
+        "easting_m": 517597,
+        "northing_m": 8626000,
+        "total_depth_m": 394.71,
+        "inclination_deg": -90,
+        "azimuth_deg": 0,
+        "elevation_m": 1340,
+        "source_row": 3,
+        "longitude": 27.1619097,
+        "latitude": -12.42902079,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.1619097,
+          -12.42902079
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CL102",
+        "hole_id_raw": "CL 102",
+        "easting_m": 509882,
+        "northing_m": 8622185,
+        "total_depth_m": 334.97,
+        "inclination_deg": -70,
+        "azimuth_deg": 135,
+        "elevation_m": 1336,
+        "source_row": 4,
+        "longitude": 27.09093621,
+        "latitude": -12.46355329,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.09093621,
+          -12.46355329
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "LCP-MUJI-DH0002",
+        "hole_id_raw": "LCP-MUJI-DH0002",
+        "easting_m": 507350,
+        "northing_m": 8622498,
+        "total_depth_m": 135.5,
+        "inclination_deg": -70,
+        "azimuth_deg": 90,
+        "elevation_m": 1311,
+        "source_row": 5,
+        "longitude": 27.0676355,
+        "latitude": -12.46072964,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.0676355,
+          -12.46072964
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "LCP-MUJI-DH0003",
+        "hole_id_raw": "LCP-MUJI-DH0003",
+        "easting_m": 517545,
+        "northing_m": 8626002,
+        "total_depth_m": 312.0,
+        "inclination_deg": -70,
+        "azimuth_deg": 90,
+        "elevation_m": 1342,
+        "source_row": 6,
+        "longitude": 27.16143124,
+        "latitude": -12.42900299,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 1
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.16143124,
+          -12.42900299
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "LCP-MUJI-DH0005",
+        "hole_id_raw": "LCP-MUJI-DH0005",
+        "easting_m": 509407,
+        "northing_m": 8621268,
+        "total_depth_m": 94.5,
+        "inclination_deg": -70,
+        "azimuth_deg": 160,
+        "elevation_m": 1351,
+        "source_row": 7,
+        "longitude": 27.08656792,
+        "latitude": -12.47184722,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.08656792,
+          -12.47184722
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "MP490",
+        "hole_id_raw": "MP 490",
+        "easting_m": 485330,
+        "northing_m": 8591403,
+        "total_depth_m": 457.5,
+        "inclination_deg": 0,
+        "azimuth_deg": 0,
+        "elevation_m": 1286,
+        "source_row": 8,
+        "longitude": 26.86485792,
+        "latitude": -12.74189537,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          26.86485792,
+          -12.74189537
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZSE0001",
+        "hole_id_raw": "CZSE0001",
+        "easting_m": 540970,
+        "northing_m": 8563952,
+        "total_depth_m": 403.55,
+        "inclination_deg": -80,
+        "azimuth_deg": 220,
+        "elevation_m": 1215,
+        "source_row": 9,
+        "longitude": 27.37779011,
+        "latitude": -12.98988948,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.37779011,
+          -12.98988948
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZSE0012",
+        "hole_id_raw": "CZSE0012",
+        "easting_m": 542787,
+        "northing_m": 8560767,
+        "total_depth_m": 169.84,
+        "inclination_deg": -70,
+        "azimuth_deg": 315,
+        "elevation_m": 1214,
+        "source_row": 10,
+        "longitude": 27.39459016,
+        "latitude": -13.01866495,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.39459016,
+          -13.01866495
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZSE0014",
+        "hole_id_raw": "CZSE0014",
+        "easting_m": 542059,
+        "northing_m": 8561337,
+        "total_depth_m": 302.5,
+        "inclination_deg": -70,
+        "azimuth_deg": 0,
+        "elevation_m": 1218,
+        "source_row": 11,
+        "longitude": 27.38786849,
+        "latitude": -13.01352085,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.38786849,
+          -13.01352085
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZCD0005",
+        "hole_id_raw": "CZCD0005",
+        "easting_m": 541817,
+        "northing_m": 8583097,
+        "total_depth_m": 865.4,
+        "inclination_deg": -80,
+        "azimuth_deg": 38,
+        "elevation_m": 1237,
+        "source_row": 12,
+        "longitude": 27.38533516,
+        "latitude": -12.81675786,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 1
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.38533516,
+          -12.81675786
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZSE0015",
+        "hole_id_raw": "CZSE0015",
+        "easting_m": 540033,
+        "northing_m": 8562796,
+        "total_depth_m": 245.5,
+        "inclination_deg": -70,
+        "azimuth_deg": 270,
+        "elevation_m": 1191,
+        "source_row": 13,
+        "longitude": 27.36916547,
+        "latitude": -13.00035506,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.36916547,
+          -13.00035506
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZCD0010",
+        "hole_id_raw": "CZCD0010",
+        "easting_m": 541611,
+        "northing_m": 8575275,
+        "total_depth_m": 204.0,
+        "inclination_deg": -60,
+        "azimuth_deg": 160,
+        "elevation_m": 1196,
+        "source_row": 14,
+        "longitude": 27.38354427,
+        "latitude": -12.88749197,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.38354427,
+          -12.88749197
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "CZCD0011",
+        "hole_id_raw": "CZCD0011",
+        "easting_m": 538239,
+        "northing_m": 8583230,
+        "total_depth_m": 251.8,
+        "inclination_deg": -60,
+        "azimuth_deg": 330,
+        "elevation_m": 1175,
+        "source_row": 15,
+        "longitude": 27.3523634,
+        "latitude": -12.81560139,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 2
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.3523634,
+          -12.81560139
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "ZNADD001",
+        "hole_id_raw": "ZNADD001",
+        "easting_m": 509612,
+        "northing_m": 8629307,
+        "total_depth_m": 400.3,
+        "inclination_deg": -50,
+        "azimuth_deg": 222,
+        "elevation_m": 1310,
+        "source_row": 16,
+        "longitude": 27.08842984,
+        "latitude": -12.3991492,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.08842984,
+          -12.3991492
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "ZNADD002",
+        "hole_id_raw": "ZNADD002",
+        "easting_m": 509736,
+        "northing_m": 8629124,
+        "total_depth_m": 299.3,
+        "inclination_deg": -50,
+        "azimuth_deg": 225,
+        "elevation_m": 1307,
+        "source_row": 17,
+        "longitude": 27.0895712,
+        "latitude": -12.40080372,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.0895712,
+          -12.40080372
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "ZNADD003",
+        "hole_id_raw": "ZNADD003",
+        "easting_m": 510552,
+        "northing_m": 8629310,
+        "total_depth_m": 245.3,
+        "inclination_deg": -50,
+        "azimuth_deg": 235,
+        "elevation_m": 1303,
+        "source_row": 18,
+        "longitude": 27.09707777,
+        "latitude": -12.39911912,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.09707777,
+          -12.39911912
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "ZNADD004",
+        "hole_id_raw": "ZNADD004",
+        "easting_m": 511122,
+        "northing_m": 8629233,
+        "total_depth_m": 292.8,
+        "inclination_deg": -50,
+        "azimuth_deg": 238,
+        "elevation_m": 1347,
+        "source_row": 19,
+        "longitude": 27.102322,
+        "latitude": -12.39981351,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.102322,
+          -12.39981351
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "hole_id": "ZNADD005",
+        "hole_id_raw": "ZNADD005",
+        "easting_m": 510614,
+        "northing_m": 8628857,
+        "total_depth_m": 353.3,
+        "inclination_deg": -50,
+        "azimuth_deg": 50,
+        "elevation_m": 1346,
+        "source_row": 20,
+        "longitude": 27.09764969,
+        "latitude": -12.40321544,
+        "source_crs_assumed": "EPSG:32735",
+        "whole_rock_samples": 0
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          27.09764969,
+          -12.40321544
+        ]
+      }
+    }
+  ]
+}
