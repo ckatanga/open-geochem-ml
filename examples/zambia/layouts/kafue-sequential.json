@@ -1,0 +1,74 @@
+{
+  "id": "kafue-sequential",
+  "version": "1",
+  "about": "Table S6. Four leach steps on one sample. Each step is its own quantity (Cu_F1 to Cu_F4) and never stands in for total copper. Negative values are kept and not used.",
+  "sheet": "Sequential extraction data",
+  "sample_prefix": "KAFUE-",
+  "sample_id": [
+    {
+      "column": "B",
+      "replace": {
+        "MUF 3": "MUF3",
+        "LU": "LU5"
+      }
+    },
+    {
+      "column": "C",
+      "pattern": "^(\\d+)"
+    }
+  ],
+  "blocks": [
+    {
+      "batch_id": "KAFUE-SEQ-F1",
+      "rows": [
+        6,
+        17
+      ],
+      "header_row": 3,
+      "unit_row": 4,
+      "methods": {
+        "F:W": "SEQ-F1"
+      },
+      "fraction": "F1"
+    },
+    {
+      "batch_id": "KAFUE-SEQ-F2",
+      "rows": [
+        19,
+        30
+      ],
+      "header_row": 3,
+      "unit_row": 4,
+      "methods": {
+        "F:W": "SEQ-F2"
+      },
+      "fraction": "F2"
+    },
+    {
+      "batch_id": "KAFUE-SEQ-F3",
+      "rows": [
+        32,
+        43
+      ],
+      "header_row": 3,
+      "unit_row": 4,
+      "methods": {
+        "F:W": "SEQ-F3"
+      },
+      "fraction": "F3"
+    },
+    {
+      "batch_id": "KAFUE-SEQ-F4",
+      "rows": [
+        45,
+        56
+      ],
+      "header_row": 3,
+      "unit_row": 4,
+      "methods": {
+        "F:W": "SEQ-F4"
+      },
+      "fraction": "F4"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "id": "copperbelt-slags",
+  "version": "1",
+  "about": "Sheet 2. The unit is in the title. The sheet does not state a laboratory method. Its footnote says nd = not determined.",
+  "sheet": "Sheet 2 - bulk chemistry",
+  "sample_prefix": "SLAG-",
+  "sample_id": [
+    {
+      "column": "C"
+    }
+  ],
+  "blocks": [
+    {
+      "batch_id": "SLAG-VITKOVA-2010",
+      "rows": [
+        5,
+        22
+      ],
+      "header_row": 4,
+      "unit": "mg/kg",
+      "methods": {
+        "D:U": "NOT-STATED"
+      }
+    },
+    {
+      "batch_id": "SLAG-ETTLER-2022",
+      "rows": [
+        26,
+        46
+      ],
+      "header_row": 25,
+      "unit": "mg/kg",
+      "methods": {
+        "D:U": "NOT-STATED"
+      }
+    },
+    {
+      "batch_id": "SLAG-ETTLER-KANSANSHI",
+      "rows": [
+        49,
+        59
+      ],
+      "header_row": 48,
+      "unit": "mg/kg",
+      "methods": {
+        "D:U": "NOT-STATED"
+      }
+    }
+  ],
+  "codes": {
+    "nd": "not determined"
+  }
+}

@@ -87,7 +87,7 @@ def test_record_passes_every_level_and_accounts_for_every_cell(record) -> None:
     }
     decisions = pd.read_parquet(out / "decisions.parquet").set_index("sample_id")
     assert decisions.loc["S5", "value_ppm"] == 550
-    assert set(decisions["policy"]) == {"default@1.0"}
+    assert set(decisions["policy"]) == {"default@1.1"}
 
 
 def _tamper(out: Path, table: str, change) -> None:

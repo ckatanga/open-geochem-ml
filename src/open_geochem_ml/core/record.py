@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from open_geochem_ml.core.results import AssayQualifier, ConcentrationUnit, ResultStatus
 
-SPEC_VERSION = "0.1"
+SPEC_VERSION = "0.2"
 MANIFEST = "manifest.json"
 REQUIRED_TABLES = ("results", "samples", "batch_links", "decisions", "states", "qc")
 
@@ -47,14 +47,16 @@ class ResultRecord(BaseModel):
     status: ResultStatus = Field(description="Whether the cell holds a result.")
     qualifier: Optional[AssayQualifier] = Field(None, description="'<' and '>' make value_ppm a limit, not a measurement.")
     value_ppm: Optional[float] = Field(None, ge=0, description="The number in ppm. Empty unless status is 'reported'.")
+    lower_limit_ppm: Optional[float] = Field(None, ge=0, description="Recommended. Lower detection limit the lab stated for this result.")
+    code_meaning: Optional[str] = Field(None, description="What the file says a lab code means, when it says so.")
     lab_name: Optional[str] = Field(None, description="Recommended.")
     digestion: Optional[str] = Field(None, description="Recommended. Needed to tell partial from total.")
     instrument: Optional[str] = Field(None, description="Recommended.")
     near_total: Optional[bool] = Field(None, description="Recommended. False for partial digests and leaches.")
     source_file: Optional[str] = Field(None, description="Recommended. File the laboratory delivered.")
     source_sha256: Optional[str] = Field(None, pattern="^[0-9a-f]{64}$", description="Recommended. Hash of that file.")
-    source_row: Optional[int] = Field(None, ge=1, description="Recommended. Line in the file; the header is line 1.")
-    source_column: Optional[str] = Field(None, description="Recommended. Column header as delivered.")
+    source_row: Optional[int] = Field(None, ge=1, description="Recommended. Line or row in the file. In a CSV the header is line 1.")
+    source_column: Optional[str] = Field(None, description="Recommended. Column header in a CSV, or 'Sheet!K' in a workbook.")
 
 
 def sha256(path: Path) -> str:

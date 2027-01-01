@@ -12,6 +12,7 @@ class SampleType(str, Enum):
     ROCK_CHIP = "rock_chip"
     STREAM_SEDIMENT = "stream_sediment"
     CHANNEL = "channel"
+    PROCESS = "process"  # slag, tailings, concentrate or plant samples, which need no coordinates
     CRM = "crm"
     BLANK = "blank"
     DUPLICATE = "duplicate"
@@ -51,7 +52,7 @@ class Sample(BaseModel):
 
     @model_validator(mode="after")
     def validate_drill_interval(self) -> "Sample":
-        if self.sample_type not in QC_SAMPLE_TYPES and (self.latitude is None or self.longitude is None):
+        if self.sample_type not in {*QC_SAMPLE_TYPES, SampleType.PROCESS} and (self.latitude is None or self.longitude is None):
             raise ValueError("'latitude' and 'longitude' are required for geological samples.")
         if self.from_m is not None or self.to_m is not None:
             if self.from_m is None or self.to_m is None:

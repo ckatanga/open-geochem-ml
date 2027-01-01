@@ -29,6 +29,7 @@ from open_geochem_ml.core.record import (
 )
 from open_geochem_ml.core.results import ConcentrationUnit, ResultStatus
 from open_geochem_ml.core.units import convert_to_ppm, parse_header
+from open_geochem_ml.core.workbook import cell_text, open_sheet
 
 RESULT_SEPARATOR = "; "
 RECOMMENDED = ["lab_name", "digestion", "instrument", "near_total", "source_file"]
@@ -52,6 +53,18 @@ def _read_lines(path: Path) -> tuple[list[str], dict[int, dict]]:
     for row in reader:
         cells[reader.line_num] = row
     return list(reader.fieldnames or []), cells
+
+
+def _compare_workbook(path: Path, part: pd.DataFrame) -> list[str]:
+    problems, sheets = [], {}
+    for row in part.itertuples():
+        sheet, _, column = row.source_column.rpartition("!")
+        if sheet not in sheets:
+            sheets[sheet] = open_sheet(path, sheet)
+        text = cell_text(sheets[sheet][f"{column}{row.source_row}"].value)
+        if text != row.raw_value:
+            problems.append(f"{path.name} {row.source_column}{row.source_row}: file has '{text}', record has '{row.raw_value}'")
+    return problems
 
 
 def _report(level: str, problems: list[str], notes: Optional[list[str]] = None) -> LevelReport:
@@ -92,12 +105,14 @@ def check_meaning(tables: dict[str, pd.DataFrame]) -> LevelReport:
     for row in _rows(tables["results"]):
         name = row["result_id"]
         try:
-            parsed = parse_raw_value(row["raw_value"])
+            parsed = None if row.get("code_meaning") else parse_raw_value(row["raw_value"])
             status = ResultStatus.NOT_REPORTED if parsed is None else ResultStatus.REPORTED
         except ValueError:
             parsed, status = None, ResultStatus.UNREADABLE
         if row["status"] != status.value:
             problems.append(f"{name}: '{row['raw_value']}' is {status.value}, recorded as {row['status']}")
+        elif row.get("code_meaning") and any(ch.isdigit() for ch in row["raw_value"]):
+            problems.append(f"{name}: '{row['raw_value']}' contains a number, so it cannot be declared a code")
         elif parsed is None:
             if row["value_ppm"] is not None or row["qualifier"] is not None:
                 problems.append(f"{name}: '{row['raw_value']}' holds no result but has a value or qualifier")
@@ -156,6 +171,10 @@ def check_preserved(tables: dict[str, pd.DataFrame], sources: Optional[Path]) ->
             continue
         if sha256(path) != digest:
             problems.append(f"{name} is not the file that was loaded: its hash differs")
+            continue
+        if path.suffix.lower() == ".xlsx":
+            problems += _compare_workbook(path, part)
+            notes.append(f"{name}: every recorded cell was compared. Cells outside the declared layout are not listed here.")
             continue
         headers, cells = _read_lines(path)
         held = set()

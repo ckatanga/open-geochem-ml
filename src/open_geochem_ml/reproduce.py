@@ -44,6 +44,8 @@ def save_record(
         "batch_id": cells["batch_id"], "analyte": cells["element"], "method_code": cells["method_code"],
         "repeat_no": cells["repeat_no"].astype("Int64"), "raw_value": cells["raw_value"], "raw_unit": cells["raw_unit"],
         "status": cells["status"], "qualifier": cells["qualifier"], "value_ppm": cells["value_ppm"].astype(float),
+        "lower_limit_ppm": to_ppm(cells.assign(numeric_value=cells["lower_dl"]))["value_ppm"].astype(float),
+        "code_meaning": cells["code_meaning"] if "code_meaning" in cells else None,
         "lab_name": from_method("lab_name"), "digestion": from_method("digestion_type"),
         "instrument": from_method("instrument"), "near_total": from_method("is_near_total").astype("boolean"),
         **{c: cells[c].astype("Int64") if c == "source_row" else cells[c] for c in SOURCE},
@@ -58,7 +60,7 @@ def save_record(
     links = links[links["batch_id"].isin(batches) & links["supersedes"].isin(batches)]
     tables = {
         "results": results, "samples": everyone, "batch_links": links, "decisions": decided.judged,
-        "states": states, "qc": _in_scope(decided.qaqc, results), **{t: store._table(t) for t in RULE_TABLES},
+        "states": states, "flags": decided.flags, "qc": _in_scope(decided.qaqc, results), **{t: store._table(t) for t in RULE_TABLES},
     }
     return write_record(folder, tables, {
         "generator": f"open-geochem-ml {__version__}", "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -94,7 +96,7 @@ def check_reproducible(folder: Path) -> LevelReport:
     if policy.sha256 != digest:
         return LevelReport("L4 Reproduce", False, ["The policy does not match its own fingerprint."])
     results = tables["results"].rename(columns={"result_id": "assay_id", "analyte": "element"})
-    measured = results[results["status"] == "reported"].assign(unit="ppm", lower_dl=None, upper_dl=None)
+    measured = results[results["status"] == "reported"].assign(unit="ppm", upper_dl=None).rename(columns={"lower_limit_ppm": "lower_dl"})
     measured = measured.rename(columns={"value_ppm": "numeric_value"})
     with GeochemStore(":memory:") as store:
         for name, frame in (

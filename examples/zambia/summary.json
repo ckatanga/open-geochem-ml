@@ -1,0 +1,85 @@
+{
+  "loaded": {
+    "kafue-icpms": {
+      "results": 2998,
+      "no_number": 52,
+      "unreadable": 1,
+      "samples": 50,
+      "repeats": 0
+    },
+    "kafue-xrf": {
+      "results": 7486,
+      "no_number": 0,
+      "unreadable": 0,
+      "samples": 391,
+      "repeats": 57
+    },
+    "kafue-sequential": {
+      "results": 836,
+      "no_number": 28,
+      "unreadable": 28,
+      "samples": 12,
+      "repeats": 0
+    },
+    "copperbelt-slags": {
+      "results": 784,
+      "no_number": 80,
+      "unreadable": 0,
+      "samples": 48,
+      "repeats": 0
+    }
+  },
+  "lab_cells": 12264,
+  "conformance": {
+    "L0 Preserve": true,
+    "L1 Structure": true,
+    "L2 Meaning": true,
+    "L3 Lineage": true,
+    "L4 Reproduce": true
+  },
+  "flags": {
+    "below_own_limit": 3,
+    "possible_lost_over_range": 1,
+    "possible_mill_contamination": 50
+  },
+  "missing_copper": {
+    "sample": "KAFUE-MUF3-40",
+    "xrf_ppm": 18817.12,
+    "highest_icp_ppm": 9995.8,
+    "samples_used": 21,
+    "estimate_ppm": 14900.0,
+    "likely_range_ppm": [
+      13900.0,
+      15500.0
+    ]
+  },
+  "cobalt": {
+    "tungsten_min": 103.3,
+    "tungsten_median": 507.25,
+    "samples": 50,
+    "pairs": [
+      {
+        "sample_id": "KAFUE-MUF3-125",
+        "bulk_co": 148.6,
+        "leached_co": 3.4,
+        "w": 985.8,
+        "excess_per_w": 0.147
+      },
+      {
+        "sample_id": "KAFUE-MUF3-35",
+        "bulk_co": 440.1,
+        "leached_co": 393.6,
+        "w": 211.6,
+        "excess_per_w": 0.22
+      },
+      {
+        "sample_id": "KAFUE-MUF3-65",
+        "bulk_co": 174.6,
+        "leached_co": 90.9,
+        "w": 834.7,
+        "excess_per_w": 0.1
+      }
+    ]
+  },
+  "slag_copper_max_ppm": 95300.0
+}

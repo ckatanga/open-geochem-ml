@@ -8,7 +8,7 @@ from open_geochem_ml.policies.policy import DEFAULT, Policy
 def test_changed_rules_never_keep_the_same_name() -> None:
     strict = DEFAULT.with_changes(crm_max_z=2.0)
     assert strict.sha256 != DEFAULT.sha256 and strict.name != DEFAULT.name
-    assert DEFAULT.with_changes(crm_max_z=3.0, conflicts=None).name == "default@1.0"
+    assert DEFAULT.with_changes(crm_max_z=3.0, conflicts=None).name == "default@1.1"
 
 
 def test_policy_file_round_trip_and_refusals(tmp_path) -> None:

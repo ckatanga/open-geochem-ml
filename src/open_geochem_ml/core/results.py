@@ -77,6 +77,7 @@ class Unmeasured(BaseModel):
     raw_value: str
     raw_unit: ConcentrationUnit
     status: ResultStatus
+    code_meaning: Optional[str] = Field(None, description="What the file says this code means.")
     source_file: Optional[str] = None
     source_sha256: Optional[str] = None
     source_row: Optional[int] = Field(None, ge=1)

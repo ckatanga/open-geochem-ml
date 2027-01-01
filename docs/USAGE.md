@@ -23,6 +23,16 @@ Use the headers in [samples.csv](../examples/synthetic/samples.csv), [methods.cs
 
 Accepted assay headers include `Cu_ppm`, `Cu ppm`, `Cu (ppm)`, `CU_PPM`, `ME-MS61_Cu_ppm`, `Cu_ME-ICP61_ppm` and `Au-AA23 Au ppm`. `TCu_%` is total copper and is stored as `Cu`. `ASCu_%` is acid-soluble copper and is stored as `CuAS`. A method in the header overrides `--method`. Columns that are not loaded are always listed.
 
+## Excel workbooks
+
+Workbooks differ, so a small JSON file declares the layout: which sheet, rows, units, limits and methods, and what each code means.
+
+```bash
+geochem-ml ingest --db my.duckdb --assays lab.xlsx --layout my-layout.json
+```
+
+See the [Zambian layouts](../examples/zambia/layouts) for four working examples. Nothing is guessed. A code such as `nd` is unreadable until the layout says what it means, and a column that is neither declared nor skipped is reported. Excel support needs `pip install -e ".[excel]"`.
+
 ## Lab results are permanent
 
 Loading the same file twice changes nothing. Loading different results under a batch that is already stored is refused, and nothing is loaded. Give a corrected certificate its own batch ID:
@@ -54,6 +64,18 @@ geochem-ml export features.parquet --db my.duckdb --policy my-policy.json
 4. If that result is over-range (`>10000`) or below detection (`<5`), a lower-ranked method takes over when it measured a consistent value.
 5. Results that contradict a reported bound are marked `CONFLICT` and left out of the features. The decisions file keeps them, and `--conflicts warn` retains them for diagnosis. Values within 10% of a bound count as noise. A `<` from a partial digest (`is_near_total` false) is set aside when a near-total method measured the sample. A flag calls for review; it does not say which certificate is wrong.
 6. If competing methods have no distinct rank, the export stops.
+
+A portable XRF reading never overrules a laboratory result. It is used only where there is none, and the export says how many values depend on it.
+
+## Signs of lost or altered results
+
+Screens raise flags for a person to check. They never remove a value.
+
+| Flag | What it means |
+|---|---|
+| `possible_lost_over_range` | The cell is blank, but another method reads higher than in any sample measured both ways |
+| `below_own_limit` | A "measured" value is under the limit its own batch reports, often half of it |
+| `possible_mill_contamination` | Cobalt beside 50 ppm tungsten or more, which a tungsten carbide bowl can cause |
 
 ## What the export writes
 

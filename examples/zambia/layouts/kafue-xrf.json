@@ -1,0 +1,34 @@
+{
+  "id": "kafue-xrf",
+  "version": "1",
+  "about": "Table S4. Only the raw readings are loaded. The 'cal' columns are a straight line through the raw ones, so they are a decision, not evidence.",
+  "sheet": "Mag. Susc. and EDXRF data",
+  "sample_prefix": "KAFUE-",
+  "sample_id": [
+    {
+      "column": "B",
+      "replace": {
+        "MUF 3": "MUF3",
+        "LU": "LU5"
+      }
+    },
+    {
+      "column": "C",
+      "pattern": "^(\\d+)"
+    }
+  ],
+  "blocks": [
+    {
+      "batch_id": "KAFUE-XRF",
+      "rows": [
+        6,
+        408
+      ],
+      "header_row": 3,
+      "unit_row": 5,
+      "methods": {
+        "G:Y": "XRF-RAW"
+      }
+    }
+  ]
+}

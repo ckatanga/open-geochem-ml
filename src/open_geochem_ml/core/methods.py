@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Optional
 
 from pydantic import BaseModel, Field
 
@@ -11,6 +12,7 @@ class DigestionType(str, Enum):
     LITHIUM_BORATE_FUSION = "lithium_borate_fusion"
     SODIUM_PEROXIDE_FUSION = "sodium_peroxide_fusion"
     LEACH = "partial_leach"
+    NOT_STATED = "not_stated"
     NONE = "none"  # e.g., pXRF or whole-rock XRF
 
 
@@ -34,7 +36,7 @@ class AnalyticalMethod(BaseModel):
         ge=1,
         description="Lower number = higher priority when resolving duplicate element assays."
     )
-    is_near_total: bool = Field(
-        default=False,
-        description="True for 4-acid or fusion digests; False for partial digests like aqua regia."
+    is_near_total: Optional[bool] = Field(
+        default=None,
+        description="True for 4-acid or fusion digests; False for partial digests like aqua regia. Empty when nobody has said."
     )

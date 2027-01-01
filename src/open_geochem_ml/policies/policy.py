@@ -20,7 +20,7 @@ class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field("default", min_length=1)
-    version: str = Field("1.0", min_length=1)
+    version: str = Field("1.1", min_length=1)
     description: str = "Starting values. A geologist should review them for each project."
 
     crm_max_z: float = Field(qaqc.MAX_CRM_Z, gt=0, description="A standard fails beyond this many certified SD.")
@@ -32,6 +32,7 @@ class Policy(BaseModel):
     duplicate_required_share: float = Field(qaqc.REQUIRED_SHARE, gt=0, le=1, description="Share of pairs that must pass.")
     duplicate_min_pairs: int = Field(qaqc.MIN_DUPLICATE_PAIRS, ge=1, description="Fewer pairs than this cannot fail a batch.")
     bound_tolerance: float = Field(0.10, ge=0, lt=1, description="A value this far past a '<' or '>' limit is still noise.")
+    mill_tungsten_ppm: float = Field(50.0, gt=0, description="Tungsten at or above this flags cobalt for possible grinding-bowl wear.")
     failed_batches: Literal["exclude", "require-pass", "warn"] = "exclude"
     conflicts: Literal["exclude", "warn"] = "exclude"
 

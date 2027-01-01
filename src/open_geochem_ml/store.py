@@ -10,7 +10,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from open_geochem_ml.apps.desurvey import Survey, place_intervals
-from open_geochem_ml.core.methods import AnalyticalMethod
+from open_geochem_ml.core.methods import AnalyticalMethod, InstrumentType
 from open_geochem_ml.core.results import AssayRaw, Unmeasured
 from open_geochem_ml.core.samples import QC_SAMPLE_TYPES, Sample
 from open_geochem_ml.core.units import ACID_SOLUBLE
@@ -19,6 +19,7 @@ from open_geochem_ml.policies.checks import STATUS_KEYS, batch_status, evaluate
 from open_geochem_ml.policies.policy import DEFAULT, Policy
 from open_geochem_ml.policies.qaqc import BlankLimit, CRMCertificate, QAQCBatch
 from open_geochem_ml.policies.resolve import RESULT_SEPARATOR, apply_qaqc, resolve, to_ppm
+from open_geochem_ml.policies.screens import screen
 
 SCHEMA_VERSION = 2
 QC_TYPES = {t.value for t in QC_SAMPLE_TYPES}
@@ -46,7 +47,7 @@ SCHEMA_SQL = """
     CREATE TABLE IF NOT EXISTS methods (
         method_code VARCHAR PRIMARY KEY, lab_name VARCHAR NOT NULL,
         digestion_type VARCHAR NOT NULL, instrument VARCHAR NOT NULL,
-        rank_priority INTEGER NOT NULL, is_near_total BOOLEAN NOT NULL
+        rank_priority INTEGER NOT NULL, is_near_total BOOLEAN
     );
     CREATE TABLE IF NOT EXISTS assays_raw (
         assay_id VARCHAR PRIMARY KEY, sample_id VARCHAR NOT NULL, batch_id VARCHAR NOT NULL,
@@ -59,7 +60,7 @@ SCHEMA_SQL = """
     CREATE TABLE IF NOT EXISTS unmeasured (
         assay_id VARCHAR PRIMARY KEY, sample_id VARCHAR NOT NULL, batch_id VARCHAR NOT NULL,
         method_code VARCHAR NOT NULL, element VARCHAR NOT NULL,
-        raw_value VARCHAR NOT NULL, raw_unit VARCHAR NOT NULL, status VARCHAR NOT NULL,
+        raw_value VARCHAR NOT NULL, raw_unit VARCHAR NOT NULL, status VARCHAR NOT NULL, code_meaning VARCHAR,
         source_file VARCHAR, source_sha256 VARCHAR, source_row INTEGER, source_column VARCHAR
     );
     CREATE TABLE IF NOT EXISTS batch_links (
@@ -109,6 +110,7 @@ class Decided:
     judged: pd.DataFrame  # the same plus conflicts that were left out
     states: pd.Series  # what became of each lab result, by evidence row
     qaqc: pd.DataFrame
+    flags: pd.DataFrame  # signs of lost or altered results, for a person to check
     summary: dict
     warnings: list[str]
 
@@ -150,9 +152,10 @@ class GeochemStore:
         for table, column in (
             ("qaqc_results", "warn_flag BOOLEAN"), ("qaqc_results", "result_id VARCHAR"),
             ("assays_raw", "source_file VARCHAR"), ("assays_raw", "source_sha256 VARCHAR"),
-            ("assays_raw", "source_row INTEGER"), ("assays_raw", "source_column VARCHAR"),
+            ("unmeasured", "code_meaning VARCHAR"), ("assays_raw", "source_row INTEGER"), ("assays_raw", "source_column VARCHAR"),
         ):
             self.con.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column}")
+        self.con.execute("ALTER TABLE methods ALTER COLUMN is_near_total DROP NOT NULL")
         if row[0] is None:
             self.con.execute("INSERT INTO schema_info VALUES (?)", [SCHEMA_VERSION])
         elif row[0] != SCHEMA_VERSION:
@@ -478,7 +481,19 @@ class GeochemStore:
         if (mixed > 1).any():
             warnings.append(f"Partial and near-total digests are mixed across samples for {sorted(mixed.index[mixed > 1])}")
 
+        scanner = set(methods.loc[methods["instrument"] == InstrumentType.PXRF.value, "method_code"])
+        scanned = decisions[decisions["method_code"].isin(scanner)]
+        if len(scanned):
+            warnings.append(
+                f"{len(scanned)} value(s) come only from a portable XRF, with no laboratory result: "
+                f"{scanned['element'].value_counts().sort_index().to_dict()}. Do not mix them with laboratory grades unexamined."
+            )
+        blanks = self._table("unmeasured")
+        flags = screen(to_ppm(evidence), blanks[blanks["sample_id"].isin(samples["sample_id"])], policy)
+        for flag, n in flags["flag"].value_counts().sort_index().items():
+            warnings.append(f"{n} result(s) flagged {flag}. Nothing was removed. See the flags table.")
         summary = {
+            "flags": {k: int(n) for k, n in flags["flag"].value_counts().sort_index().items()},
             "failed_qaqc_policy": policy.failed_batches,
             "conflict_policy": policy.conflicts,
             "policy": policy.record(),
@@ -499,7 +514,7 @@ class GeochemStore:
                 "crm_beyond_2sd": int(qaqc["warn_flag"].eq(True).sum()),
             },
         }
-        return Decided(samples, evidence, decisions, judged, states, qaqc, summary, warnings)
+        return Decided(samples, evidence, decisions, judged, states, qaqc, flags, summary, warnings)
 
     def export_ml_geoparquet(
         self,
@@ -569,6 +584,8 @@ class GeochemStore:
             },
             "warnings": warnings,
         }
+        if len(decided.flags):
+            decided.flags.to_csv(out.with_suffix(".flags.csv"), index=False)
         audit_path = out.with_suffix(".audit.json")
         audit_path.write_text(json.dumps(audit, indent=2), encoding="utf-8")
         return ExportResult(out, decisions_path, audit_path, audit, warnings)
@@ -642,7 +659,7 @@ class GeochemStore:
     def _validation_group(table: pd.DataFrame) -> pd.Series:
         """Hole ID for drilling, otherwise a grid cell. Keep each group on one side of a split."""
         cell = (
-            "cell_" + np.floor(table["latitude"] / GRID_DEGREES).astype("Int64").astype(str)
+            "cell_" + np.floor(table["latitude"].astype(float) / GRID_DEGREES).astype("Int64").astype(str)
             + "_" + np.floor(table["longitude"] / GRID_DEGREES).astype("Int64").astype(str)
         )
         return table["hole_id"].where(table["hole_id"].notna(), cell)

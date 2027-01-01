@@ -7,7 +7,7 @@ This project fills one gap and should not rebuild what exists. Reviewed in Janua
 | [ISO 19156 / OGC Observations, Measurements and Samples](https://docs.ogc.org/as/20-082r4/20-082r4.html) | The concepts: sample, procedure, observation, result | Use its concepts |
 | [GeoSciML 4.1](http://schemas.opengis.net/gsml/4.1/) laboratory analysis | Terms for sessions, processes and instruments | Map to its terms. Do not use its XML |
 | [IGSN](https://www.geosamples.org/services/igsn-ids) | Persistent sample identifiers | Optional field, planned |
-| [Western Australia's reporting templates](https://www.wa.gov.au/system/files/2025-10/mineral-exploration-tenements-guideline.pdf) | Mandatory drilling, assay and QA/QC files | First adapter to build |
+| [Australian digital reporting guideline 5.0](https://www.australiaminerals.gov.au/__data/assets/pdf_file/0005/189392/Australian-guidelines-for-the-submission-of-digital-exploration-data-V5.0-Mar-2026.pdf) and [Western Australia's version](https://www.wa.gov.au/system/files/2025-10/mineral-exploration-tenements-guideline.pdf) | Drilling, assay and QA/QC files. Not applicable in Zambia | A model to learn from, and a later adapter |
 | [Open Mining Format](https://gmggroup.org/omf/) | 3D surfaces and block models | Export target for later. Not for lab results |
 | [OneGeochemistry](https://zenodo.org/records/14222982) | Coordination across research geochemistry | Seek review |
 

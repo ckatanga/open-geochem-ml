@@ -4,10 +4,10 @@ Roads before cars: the record format, readers and tests come first. Models come 
 
 ## Next
 
-1. **Adapters for real lab layouts**, each with a test certificate. Western Australia's templates come first because their open data can test them at scale.
-2. **A published conformance report** on open-file drilling data, counting the unit, limit and QA/QC problems found.
-3. **One Zambian pilot**: a small set of historical Copperbelt certificates, with written terms for use.
-4. **Missing fields**: detection limits per batch, explicit follow-up links, sample preparation, IGSN.
+1. **A real Zambian laboratory certificate**, with its standards, blanks, duplicates and at least one over-range result. Names and places removed, and the owner's permission in writing.
+2. **Review of the [draft Zambia profile](docs/zambia-profile.md)** by the Geological Survey Department, a laboratory and a mine geologist.
+3. **Readers for the layouts those laboratories use**, each with a test certificate.
+4. **Missing fields**: upper limits, explicit follow-up links, sample preparation and grinding bowl, IGSN.
 5. **Outside review** from a geochemist, a laboratory and a data manager.
 
 ## Version 1.0 needs

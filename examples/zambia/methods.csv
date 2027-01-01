@@ -1,0 +1,9 @@
+method_code,lab_name,digestion_type,instrument,rank_priority,is_near_total
+BV-GROUP-1,Bureau Veritas Vancouver,lithium_borate_fusion,ICP-MS,10,true
+BV-GROUP-2,Bureau Veritas Vancouver,not_stated,ICP-MS,20,
+XRF-RAW,Not stated,none,pXRF,30,
+NOT-STATED,Not stated,not_stated,ICP-MS,40,
+SEQ-F1,Not stated,partial_leach,ICP-MS,51,false
+SEQ-F2,Not stated,partial_leach,ICP-MS,52,false
+SEQ-F3,Not stated,partial_leach,ICP-MS,53,false
+SEQ-F4,Not stated,partial_leach,ICP-MS,54,false

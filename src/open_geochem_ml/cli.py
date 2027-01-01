@@ -17,6 +17,7 @@ from open_geochem_ml.core.lab_csv import parse_lab_csv
 from open_geochem_ml.core.methods import AnalyticalMethod
 from open_geochem_ml.core.samples import Sample
 from open_geochem_ml.core.units import ACID_SOLUBLE
+from open_geochem_ml.core.workbook import Layout, read_workbook
 from open_geochem_ml.policies import precision as grade_precision
 from open_geochem_ml.policies.checks import batch_status
 from open_geochem_ml.policies.policy import DEFAULT, Policy
@@ -89,6 +90,7 @@ def ingest(
     assays_csv: Optional[Path] = typer.Option(None, "--assays", help="Wide-format lab assay CSV."),
     batch_id: Optional[str] = typer.Option(None, "--batch-id", help="Lab batch. Required with --assays."),
     method_code: Optional[str] = typer.Option(None, "--method", help="Method code. Required with --assays."),
+    layout_file: Optional[Path] = typer.Option(None, "--layout", help="JSON layout for an Excel workbook. It names the batch and methods."),
     supersedes: Optional[str] = typer.Option(None, "--supersedes", help="Batch that this corrected certificate replaces. Both are kept."),
     sample_id_col: str = typer.Option("SampleID", "--sample-id-col", help="Sample ID column in the assay CSV."),
     normalize_ppm: bool = typer.Option(True, "--normalize-ppm/--keep-units", help="Store assays in ppm."),
@@ -98,7 +100,9 @@ def ingest(
         raise _fail("Provide at least one of --samples, --methods, --crms, --blank-limits, --surveys or --assays.")
     if supersedes and not assays_csv:
         raise _fail("--supersedes needs --assays.")
-    if assays_csv and not (batch_id and method_code):
+    if layout_file and (not assays_csv or batch_id or method_code):
+        raise _fail("--layout needs --assays, and names the batch and methods itself.")
+    if assays_csv and not layout_file and not (batch_id and method_code):
         raise _fail("--assays needs --batch-id and --method, so results cannot overwrite another batch.")
 
     with _open(db, must_exist=False) as store:
@@ -116,18 +120,21 @@ def ingest(
                     _show_errors(errors, "row(s)")
 
             if assays_csv:
-                res = parse_lab_csv(assays_csv, batch_id, method_code, sample_id_col, normalize_ppm)
+                if layout_file:
+                    res = read_workbook(assays_csv, Layout.from_file(layout_file))
+                else:
+                    res = parse_lab_csv(assays_csv, batch_id, method_code, sample_id_col, normalize_ppm)
                 saved = store.add_assays(res.records, res.unmeasured, supersedes)
                 _report("Assays", saved)
                 console.print(f"  {res.skipped_missing} missing, {res.repeats} repeat result(s) kept separately.")
                 if supersedes:
-                    console.print(f"  {batch_id} supersedes {supersedes}. Both stay in the record.")
+                    console.print(f"  {batch_id or 'The new batches'} supersedes {supersedes}. Both stay in the record.")
                 if res.missing_unit_columns:
                     _warn(f"No unit in the header, so NOT loaded: {res.missing_unit_columns}")
                 if res.ignored_columns:
                     _warn(f"Not assay columns, so ignored: {res.ignored_columns}")
                 _show_errors(res.errors, "assay cell(s)", "could not be read as a result. They are kept as text and not used:")
-        except (ValueError, OSError) as exc:
+        except (ValueError, OSError, ImportError) as exc:
             raise _fail(str(exc)) from exc
 
 

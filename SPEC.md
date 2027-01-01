@@ -1,4 +1,4 @@
-# Assay evidence record 0.1
+# Assay evidence record 0.2
 
 **Status: draft.** One implementation exists, and no laboratory, regulator or company has adopted it. Expect changes before 1.0.
 
@@ -16,6 +16,7 @@ A record is a folder of Parquet files and a `manifest.json`.
 | `decisions` | The value chosen for a sample and analyte, with the reason, the policy and the results used | Decision |
 | `states` | What became of one lab cell | Decision |
 | `qc` | One check on a standard, blank or duplicate | Decision |
+| `flags` | A sign that a result was lost or altered, for a person to check. Optional | Decision |
 | `methods`, `crm_certificates`, `blank_limits` | What a policy needs in order to run again | Reference |
 
 The manifest holds `spec`, `spec_version`, `licence`, `confidentiality`, the full `policy`, and the row count and SHA-256 of every file.
@@ -35,6 +36,8 @@ The manifest holds `spec`, `spec_version`, `licence`, `confidentiality`, the ful
 | `qualifier`, `value_ppm` | When reported | `=`, `<` or `>`, and the number in ppm. With `<` or `>` the number is a limit |
 | `repeat_no` | No | 1 for the first result, 2 and up for repeats |
 | `lab_name`, `digestion`, `instrument`, `near_total` | Recommended | Needed to compare laboratories and to tell partial from total |
+| `lower_limit_ppm` | Recommended | The lower detection limit the lab stated for this result |
+| `code_meaning` | When declared | What the file says a code such as `nd` means. A code that contains a number cannot be declared |
 | `source_file`, `source_sha256`, `source_row`, `source_column` | Recommended | The cell it came from. Required for L0 |
 
 ## States
@@ -67,14 +70,14 @@ geochem-ml record my-record --db my.duckdb --licence "CC BY 4.0" --confidentiali
 geochem-ml validate my-record --sources lab-files/
 ```
 
-L0 needs the original files, so without them it is reported as not tested, never as passed. The [test certificates](conformance/README.md) let any other reader check itself without Python.
+For a workbook, L0 checks every recorded cell but cannot list cells outside the declared layout. L0 needs the original files, so without them it is reported as not tested, never as passed. The [test certificates](conformance/README.md) let any other reader check itself without Python.
 
 Conformance says the record is faithful and complete. It does not say the laboratory was accurate, and it does not make data JORC, NI 43-101 or SAMREC compliant.
 
 ## Not covered yet
 
-- Detection limits are known only where the lab printed `<` or `>`. Limits stated elsewhere on a certificate are not read.
+- Upper limits are known only where the lab printed `>`. Lower limits are read from CSV files only where the lab printed `<`, and from a limit row in Excel files.
 - A follow-up assay is linked to its parent by sample and analyte, not by an explicit field.
-- There is no field for sample preparation, uncertainty, accreditation or a persistent sample ID such as IGSN.
+- There is no field for sample preparation, including the grinding bowl, uncertainty, accreditation or a persistent sample ID such as IGSN.
 - The manifest is not signed. Hashes show that a file changed after the manifest was written, not who wrote it.
-- Only wide CSV files are read. Laboratory APIs and fixed-width SIF files need adapters.
+- Only wide CSV files, and Excel workbooks with a declared layout, are read. Laboratory APIs and fixed-width SIF files need adapters.

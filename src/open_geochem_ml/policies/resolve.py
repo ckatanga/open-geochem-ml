@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 
+from open_geochem_ml.core.methods import InstrumentType
 from open_geochem_ml.core.units import TO_PPM_FACTORS
 from open_geochem_ml.policies.policy import DEFAULT, Policy
 
@@ -142,6 +143,18 @@ def _pick(group: pd.DataFrame, tolerance: float) -> tuple[int, str]:
     return best, "every method over-range" if above else "every method below detection"
 
 
+def _set_aside_screening(assays: pd.DataFrame, methods: pd.DataFrame) -> pd.DataFrame:
+    """
+    A portable XRF cannot overrule a laboratory. Its noise near detection would otherwise read as a
+    contradiction of a good '<' result. It is used only where no laboratory result exists.
+    """
+    if "instrument" not in methods:
+        return assays
+    screening = assays["method_code"].map(methods.set_index("method_code")["instrument"]).eq(InstrumentType.PXRF.value)
+    has_lab = (~screening).groupby([assays["sample_id"], assays["element"]]).transform("any")
+    return assays[~(screening & has_lab)]
+
+
 def resolve(
     assays: pd.DataFrame, methods: pd.DataFrame, allow_unranked: bool = False, policy: Policy = DEFAULT
 ) -> pd.DataFrame:
@@ -153,7 +166,7 @@ def resolve(
     if assays.empty:
         return pd.DataFrame(columns=DECISION_COLUMNS)
     tolerance = policy.bound_tolerance
-    normalized = to_ppm(assays)
+    normalized = _set_aside_screening(to_ppm(assays), methods)
     keys = ["sample_id", "element"]
     # A partial digest can read "<5" on a sample that truly holds 6 ppm, so its '<' result is no
     # upper limit on the total. Set it aside when a near-total method measured the sample.

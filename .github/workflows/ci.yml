@@ -51,5 +51,6 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[dev,real-data]"
       - run: python examples/run_luswishi.py
+      - run: python examples/run_zambia.py
       - run: python examples/real_babbitt.py
       - run: python examples/real_kola_qaqc.py

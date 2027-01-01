@@ -8,9 +8,9 @@ Every decision from first drillhole to processing plant rests on lab results. Th
 
 This project turns lab files into one open record. It keeps what the laboratory reported, apart from what somebody decided about it. Think of it as the road, not the car: models, maps and mine plans can all run on it.
 
-[Principles](PRINCIPLES.md) · [Specification](SPEC.md) · [User guide](docs/USAGE.md) · [Real-data results](docs/real-data-results.md) · [Roadmap](ROADMAP.md)
+[Principles](PRINCIPLES.md) · [Specification](SPEC.md) · [User guide](docs/USAGE.md) · [Zambian data](docs/zambia-results.md) · [Draft Zambia profile](docs/zambia-profile.md) · [Roadmap](ROADMAP.md)
 
-> **Status: early.** The format is a 0.1 draft with one implementation and no outside adopters. Have a geologist review the QA/QC limits before relying on any output.
+> **Status: early.** The format is a 0.2 draft with one implementation and no outside adopters. Have a geologist review the QA/QC limits before relying on any output.
 
 ## What one result carries
 
@@ -23,7 +23,7 @@ A copper assay above the measuring range, as stored:
 | Source | File, SHA-256, line and column |
 | Batch and method | Job number, lab method code, digestion |
 | State | `not_preferred`: an ore-grade assay measured 1.532% |
-| Decided by | Policy `default@1.0`, with every rule written out |
+| Decided by | Policy `default@1.1`, with every rule written out |
 
 ## Three layers
 
@@ -59,6 +59,7 @@ geochem-ml export features.parquet --db my.duckdb
 
 ## Why the details matter
 
+- **The richest sample can vanish.** In a published [Kafue River table](docs/zambia-results.md), one Mufulira sample has no copper result. A field scanner reads it higher than all 48 samples the lab did report, at roughly 1.5% copper. The likeliest cause is a lost `>10000`.
 - **Failed batches can make ground look richer.** In the demo, keeping only the ore-grade re-assays of a failed batch raised the mean from 0.33% to 2.42% copper. They are withheld by default.
 - **A limit stored as a number loses metal.** On 23,685 real copper intervals from the Babbitt deposit in Minnesota, recording 1% as the maximum loses 5.8% of the contained copper.
 - **Random test splits flatter a model.** On the same holes, a baseline ore model appears to score 0.749. On holes it has never seen it scores 0.491, against 0.452 for simple inverse distance.
@@ -67,6 +68,7 @@ geochem-ml export features.parquet --db my.duckdb
 
 | Data | What it tests | What it cannot show |
 |---|---|---|
+| [Kafue River and smelter slags, Zambia](docs/zambia-results.md) | 12,264 lab cells from Excel, limits, codes, leach steps | No standards, blanks or duplicates |
 | [Luswishi Dome, Zambia](docs/real-data-test.md) | Published field tables, limits, traceability | Six rocks. No over-range copper or lab controls |
 | [Babbitt, USA](docs/real-data-results.md) | 71,070 lab cells, 390 holes, the model | No lab controls |
 | [Kola, northern Europe](docs/real-data-results.md) | Real duplicates and a standard | No certified values |
@@ -78,6 +80,6 @@ No public dataset was found with over-range copper, follow-up assays and lab con
 
 The most useful contribution is a lab layout that breaks the reader, with invented numbers. See [the test certificates](conformance/README.md). Never send confidential results.
 
-Built with AI coding assistance (Claude), as the commit history shows. Luswishi data from [Sakuwaha, Takeshita and Ahmed (2021)](https://doi.org/10.17632/bdtfd4ksrr.1), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Built with AI coding assistance (Claude), as the commit history shows. Kafue and slag data from [Ettler, Bábek and others](examples/zambia/README.md) and Luswishi data from [Sakuwaha, Takeshita and Ahmed (2021)](https://doi.org/10.17632/bdtfd4ksrr.1), both [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 **Chiyangi Katanga** · Zambia · [MIT licence for code](LICENSE)

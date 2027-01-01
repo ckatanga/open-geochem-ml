@@ -1,0 +1,43 @@
+{
+  "id": "kafue-icpms",
+  "version": "1",
+  "about": "Table S5. Bureau Veritas, Vancouver. Limits are printed in row 5. The paper states lithium borate fusion for the whole table, but nickel appears twice with different limits, so the second group is loaded as its own method with an unstated digestion.",
+  "sheet": "ICP-MS data",
+  "sample_prefix": "KAFUE-",
+  "sample_id": [
+    {
+      "column": "B",
+      "replace": {
+        "MUF 3": "MUF3",
+        "LU": "LU5"
+      }
+    },
+    {
+      "column": "C",
+      "pattern": "^(\\d+)"
+    }
+  ],
+  "blocks": [
+    {
+      "batch_id": "KAFUE-ICPMS",
+      "rows": [
+        7,
+        63
+      ],
+      "header_row": 3,
+      "unit_row": 4,
+      "limit_row": 5,
+      "methods": {
+        "F:BA": "BV-GROUP-1",
+        "BB:BO": "BV-GROUP-2"
+      }
+    }
+  ],
+  "analytes": {
+    "TOT/C": "C",
+    "TOT/S": "S"
+  },
+  "skip": [
+    "Sum"
+  ]
+}

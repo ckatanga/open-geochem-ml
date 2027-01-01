@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+Tested on [Zambian data](docs/zambia-results.md), with a [draft Zambia profile](docs/zambia-profile.md).
+
+- Excel workbooks, through a declared layout that states units, limits, methods and the meaning of each code. `--layout`.
+- Screens for lost over-range results, values under their own limit, and cobalt from tungsten carbide bowls.
+- A portable XRF can no longer overrule a laboratory result. Its noise was discarding good `<` results.
+- Leach steps are separate quantities, such as `Cu_F1`.
+- `process` samples (slag, tailings, concentrate) need no coordinates. A method may leave `is_near_total` empty.
+- Record format 0.2 adds `lower_limit_ppm`, `code_meaning` and the `flags` table. The default policy is now 1.1.
+
 ## 0.6.0
 
 The project is now an open evidence record for lab results first, and a toolkit second. See [PRINCIPLES.md](PRINCIPLES.md) and [SPEC.md](SPEC.md).
