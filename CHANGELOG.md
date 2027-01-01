@@ -15,6 +15,7 @@ Additions:
 - `geochem-ml record` and `geochem-ml validate`: a portable record and five levels of checks, including a replay of every decision.
 - Policies: all QA/QC and selection rules in one versioned, replaceable file. `--policy` and `geochem-ml policy`.
 - Every lab result ends in one named state.
+- No verdict depends on the order in which files were loaded.
 - Eight hand-written test certificates that other programs can use, and a JSON Schema for a result.
 
 Default values and exported grades are unchanged from 0.5.0. Databases from 0.3 to 0.5 still open, but their results have no source cell recorded.

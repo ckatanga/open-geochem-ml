@@ -31,7 +31,7 @@ def save_record(
     if project_id:
         unmeasured = unmeasured[unmeasured["sample_id"].isin(role)]
     measured = to_ppm(decided.evidence).assign(status="reported")
-    cells = pd.concat([measured, unmeasured.assign(qualifier=None, value_ppm=None, repeat_no=None)], ignore_index=True)
+    cells = pd.concat([measured, unmeasured], ignore_index=True)
     methods = store._table("methods")
     about = methods.set_index("method_code")
 

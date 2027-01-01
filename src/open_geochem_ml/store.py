@@ -292,7 +292,8 @@ class GeochemStore:
         self.con.unregister("incoming_rows")
 
     def _table(self, name: str) -> pd.DataFrame:
-        return self.con.execute(f"SELECT * FROM {name}").df()
+        """A whole table in a fixed order. A database may return rows in any order, and no verdict may depend on it."""
+        return self.con.execute(f"SELECT * FROM {name} ORDER BY ALL").df()
 
     def _superseded(self, assays: pd.DataFrame) -> pd.Series:
         """True for results that a corrected certificate reports again, whatever it now says."""
@@ -350,7 +351,7 @@ class GeochemStore:
             "SELECT * FROM samples WHERE ($1::VARCHAR IS NULL OR project_id = $1) ORDER BY sample_id", [project_id]
         ).df()
         all_ids = {r[0] for r in self.con.execute("SELECT sample_id FROM samples").fetchall()}
-        assays = self.con.execute("SELECT * FROM assays_raw").df()
+        assays = self._table("assays_raw")
         orphans = sorted(set(assays["sample_id"]) - all_ids)
         if orphans:
             warnings.append(f"{len(orphans)} assayed sample(s) have no metadata and were left out, e.g. {orphans[:3]}")
@@ -372,7 +373,7 @@ class GeochemStore:
             warnings.append(f"{old} result(s) were superseded by a corrected certificate. They stay in the record.")
         assays = assays[assays["sample_id"].isin(samples["sample_id"]) & ~superseded].copy()
 
-        methods = self.con.execute("SELECT * FROM methods").df()
+        methods = self._table("methods")
         status = batch_status(qaqc, policy)
         verdict = dict(zip(status[STATUS_KEYS].itertuples(index=False, name=None), status["status"]))
         assays["qaqc"] = [
@@ -536,7 +537,7 @@ class GeochemStore:
         if no_assays:
             warnings.append(f"{no_assays} sample(s) have no assays and were left out.")
         table["cv_group"] = self._validation_group(table)  # before intervals move off the collar
-        surveys = self.con.execute("SELECT * FROM surveys").df()
+        surveys = self._table("surveys")
         table, unsurveyed = place_intervals(table, surveys)
         if unsurveyed:
             warnings.append(f"{len(unsurveyed)} hole(s) have no downhole survey and were treated as vertical, e.g. {unsurveyed[:3]}")

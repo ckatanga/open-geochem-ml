@@ -38,3 +38,22 @@ def test_a_policy_changes_the_verdict_but_not_the_evidence(tmp_path) -> None:
         strict = s.decide(policy=DEFAULT.with_changes(crm_max_z=2.0, failed_batches="warn", crm_warning_z=1.0))
         assert strict.summary["failed_batches"][0]["reason"] == "crm failed"
         assert s.trace("S1").equals(before)
+
+
+def test_loading_order_never_changes_a_verdict(tmp_path) -> None:
+    """The parent of this duplicate was assayed twice. Which result it is compared with must not depend on order."""
+    from test_storage import assay, sample
+
+    from open_geochem_ml.store import GeochemStore
+
+    items = [assay("S1", "100", batch="B1"), assay("S1", "300", batch="B2"), assay("DUP", "101", batch="B1"), assay("S2", "7")]
+    seen = []
+    for i, order in enumerate((items, items[::-1], [items[1], items[3], items[0], items[2]])):
+        with GeochemStore(tmp_path / f"{i}.duckdb") as s:
+            s.upsert_samples([sample("S1"), sample("S2"), sample("DUP", sample_type="pulp_duplicate", parent_sample_id="S1", latitude=None, longitude=None)])
+            for a in order:
+                # Each result arrives alone, so the table really is stored in this order.
+                s.insert_table("assays_raw", s._frame("assays_raw", [a]))
+            d = s.decide(allow_unranked=True)
+            seen.append((d.judged.to_csv(), d.states.tolist(), d.qaqc.to_csv()))
+    assert seen[0] == seen[1] == seen[2]
