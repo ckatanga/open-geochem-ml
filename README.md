@@ -55,11 +55,11 @@ geochem-ml record my-record --db my.duckdb
 geochem-ml export features.parquet --db my.duckdb
 ```
 
-`record` writes the full evidence. `export` writes one row per sample for modelling. Records are marked private unless you say otherwise, and nothing leaves your computer.
+`record` writes the full evidence. `export` writes one row per sample with the method, batch and source result IDs for each selected value. Records are marked private unless you say otherwise, and nothing leaves your computer.
 
 ## Why the details matter
 
-- **The richest sample can vanish.** In a published [Kafue River table](docs/zambia-results.md), one Mufulira sample has no copper result. A field scanner reads it higher than all 48 samples the lab did report, at roughly 1.5% copper. The likeliest cause is a lost `>10000`.
+- **A missing assay needs a traceable explanation.** At 40 cm in the [Mufulira sediment core](docs/zambia-results.md), the laboratory copper cell is blank. Raw XRF reads 18,817 ppm and the authors’ calibration gives 12,444 ppm. The certificate is needed to explain the blank. The export keeps the methods separate and preserves the missing lab result.
 - **Failed batches can make ground look richer.** In the demo, keeping only the ore-grade re-assays of a failed batch raised the mean from 0.33% to 2.42% copper. They are withheld by default.
 - **A limit stored as a number loses metal.** On 23,685 real copper intervals from the Babbitt deposit in Minnesota, recording 1% as the maximum loses 5.8% of the contained copper.
 - **Random test splits flatter a model.** On the same holes, a baseline ore model appears to score 0.749. On holes it has never seen it scores 0.491, against 0.452 for simple inverse distance.
