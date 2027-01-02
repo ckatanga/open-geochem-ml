@@ -17,6 +17,7 @@ class DigestionType(str, Enum):
 
 
 class InstrumentType(str, Enum):
+    NOT_STATED = "not_stated"
     ICP_MS = "ICP-MS"
     ICP_OES = "ICP-OES"
     AAS = "AAS"
