@@ -44,14 +44,17 @@
   },
   "missing_copper": {
     "sample": "KAFUE-MUF3-40",
+    "lab_status": "not_reported",
+    "cause": "unknown",
     "xrf_ppm": 18817.12,
-    "highest_icp_ppm": 9995.8,
-    "samples_used": 21,
-    "estimate_ppm": 14900.0,
-    "likely_range_ppm": [
-      13900.0,
-      15500.0
-    ]
+    "published_calibrated_xrf_ppm": 12443.761456,
+    "raw_xrf_rows": 394,
+    "higher_raw_xrf_rows": 3,
+    "paired_samples": 48,
+    "selected_methods": {
+      "XRF-RAW": 343,
+      "BV-GROUP-2": 49
+    }
   },
   "cobalt": {
     "tungsten_min": 103.3,
@@ -62,22 +65,19 @@
         "sample_id": "KAFUE-MUF3-125",
         "bulk_co": 148.6,
         "leached_co": 3.4,
-        "w": 985.8,
-        "excess_per_w": 0.147
+        "w": 985.8
       },
       {
         "sample_id": "KAFUE-MUF3-35",
         "bulk_co": 440.1,
         "leached_co": 393.6,
-        "w": 211.6,
-        "excess_per_w": 0.22
+        "w": 211.6
       },
       {
         "sample_id": "KAFUE-MUF3-65",
         "bulk_co": 174.6,
         "leached_co": 90.9,
-        "w": 834.7,
-        "excess_per_w": 0.1
+        "w": 834.7
       }
     ]
   },
