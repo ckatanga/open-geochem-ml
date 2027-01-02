@@ -37,7 +37,7 @@ def _below_own_limit(assays: pd.DataFrame) -> list[list]:
 def _lost_over_range(assays: pd.DataFrame, unmeasured: pd.DataFrame) -> list[list]:
     """
     An empty cell where another method reads higher than in any sample that both methods measured.
-    The likeliest sample to be over-range is the richest, and a dropped '>10000' leaves a blank.
+    The cause of the blank is unknown. This never infers a value or a limit.
     """
     blank = unmeasured[(unmeasured["status"] == "not_reported") & (unmeasured["raw_value"] == "")]
     exact = assays[assays["qualifier"] == "="]
@@ -61,7 +61,7 @@ def _lost_over_range(assays: pd.DataFrame, unmeasured: pd.DataFrame) -> list[lis
                 if value > shared.max():
                     rows.append(["possible_lost_over_range", r.sample_id, element, r.batch_id, method,
                                  f"blank, but {other} reads {value:g} ppm, above all {len(shared)} samples measured both ways. "
-                                 f"Highest {method} result is {measured['value_ppm'].max():g} ppm", r.assay_id])
+                                 f"Highest {method} result is {measured['value_ppm'].max():g} ppm. Cause unknown", r.assay_id])
     return rows
 
 
@@ -70,8 +70,7 @@ MIN_SHARED = 10
 
 def _mill_contamination(assays: pd.DataFrame, policy: Policy) -> list[list]:
     """
-    High tungsten beside cobalt. Tungsten carbide grinding bowls are bound with cobalt and shed both,
-    so the cobalt may partly be the bowl. Real tungsten mineralisation gives the same sign.
+    High tungsten beside cobalt prompts a preparation check. The screen cannot determine the source.
     """
     exact = assays[assays["qualifier"] == "="]
     tungsten = exact[exact["element"] == "W"].groupby("sample_id")["value_ppm"].max()
@@ -79,5 +78,5 @@ def _mill_contamination(assays: pd.DataFrame, policy: Policy) -> list[list]:
     rows = []
     for r in exact[(exact["element"] == "Co") & exact["sample_id"].isin(high.index)].itertuples():
         rows.append(["possible_mill_contamination", r.sample_id, "Co", r.batch_id, r.method_code,
-                     f"{r.value_ppm:g} ppm Co with {high[r.sample_id]:g} ppm W. Ask what bowl the sample was ground in", r.assay_id])
+                     f"{r.value_ppm:g} ppm Co with {high[r.sample_id]:g} ppm W. Check preparation records and controls. Cause unknown", r.assay_id])
     return rows
