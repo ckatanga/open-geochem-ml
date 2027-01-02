@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "workbooks": [
+    {
+      "file": "Babek et al.-JGE-Kafue-DATA.xlsx",
+      "sha256": "43b0565bab63ea4e9482b1dc74b4067dde5926e112e811497d0fabe54a59eaa8",
+      "project": "KAFUE",
+      "sheets": [
+        {
+          "name": "ICP-MS data",
+          "ranges": ["F7:T63", "V7:BO63"],
+          "skip_rows": [15, 18, 21, 52, 55, 58, 61],
+          "count": 3050
+        },
+        {
+          "name": "Mag. Susc. and EDXRF data",
+          "ranges": ["G6:Y407"],
+          "skip_rows": [47, 71, 118, 171, 219, 272, 312, 357],
+          "count": 7486
+        },
+        {
+          "name": "Sequential extraction data",
+          "ranges": ["F6:W17", "F19:W30", "F32:W43", "F45:W56"],
+          "count": 864
+        }
+      ]
+    },
+    {
+      "file": "Ettler-SCIAF-Zambia-DATASET.xlsx",
+      "sha256": "f03c582c0007f37c3f80da34383229ce0f1ce7b528e07f4c34f62d726c2ae9d7",
+      "project": "SLAG",
+      "sheets": [
+        {
+          "name": "Sheet 2 - bulk chemistry",
+          "ranges": ["D5:U22", "D26:U46", "D49:U59"],
+          "skip_rows": [17, 20],
+          "count": 864
+        }
+      ]
+    }
+  ]
+}
