@@ -66,3 +66,15 @@ def test_groups_are_never_divided_between_folds() -> None:
     parts = _group_folds(groups, 5, np.random.default_rng(0))
     assert sorted(np.concatenate([test for _, test in parts])) == list(range(len(groups)))
     assert all(not set(groups[a]) & set(groups[b]) for a, b in parts)
+
+
+def test_mixed_methods_must_be_separated_before_model_fitting() -> None:
+    table = holes(signal=True)
+    table["Cu_ppm_method"] = np.where(np.arange(len(table)) % 2, "LAB", "XRF")
+    with pytest.raises(ValueError, match="mixes analytical methods"):
+        evaluate_baseline(table, "Cu_ppm", 1000)
+    with pytest.raises(ValueError, match="No Cu_ppm results"):
+        evaluate_baseline(table, "Cu_ppm", 1000, target_method="OTHER")
+    result = evaluate_baseline(table, "Cu_ppm", 1000, n_boot=5, repeats=1, target_method="LAB")
+    assert result.scores.attrs["target_method"] == "LAB"
+    assert set(result.predictions.sample_id) == set(table.loc[table.Cu_ppm_method == "LAB", "sample_id"])
