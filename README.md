@@ -12,6 +12,8 @@ This project turns lab files into one open record. It keeps what the laboratory 
 
 > **Status: early.** The format is a 0.2 draft with one implementation and no outside adopters. Have a geologist review the QA/QC limits before relying on any output.
 
+[See the ALS import and sample identity test](docs/als.md). Three Zambian lab jobs used label 14 for copper readings of 749, 1 and 1 ppm. The reader keeps each submission separate until a reviewer links it to a registered sample.
+
 ## What one result carries
 
 A copper assay above the measuring range, as stored:
