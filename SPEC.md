@@ -59,7 +59,7 @@ The manifest holds `spec`, `spec_version`, `licence`, `confidentiality`, the ful
 
 | Level | What it proves |
 |---|---|
-| L0 Preserve | Every cell matches the lab's own file, and none was left behind |
+| L0 Preserve | Original file hashes and cell text match. Every expected address in the reviewed scope occurs exactly once |
 | L1 Structure | Required tables and fields are present and valid, and no file changed after the manifest was written |
 | L2 Meaning | Numbers, units and qualifiers follow from the reported text |
 | L3 Lineage | Every link resolves, and every result has exactly one state |
@@ -70,7 +70,9 @@ geochem-ml record my-record --db my.duckdb --licence "CC BY 4.0" --confidentiali
 geochem-ml validate my-record --sources lab-files/
 ```
 
-For a workbook, L0 checks every recorded cell but cannot list cells outside the declared layout. L0 needs the original files, so without them it is reported as not tested, never as passed. The [test certificates](conformance/README.md) let any other reader check itself without Python.
+Workbook L0 uses an independent [workbook-scope.json](examples/zambia/source/workbook-scope.json) beside the originals. It lists the source hash, sheet, inclusive ranges, separator rows and expected cell count. This inventory is reviewed against the source separately from the import layout. A record restricted to one project uses its matching workbooks and any unscoped workbooks. For a workbook shared across projects, supply ranges for the selected project only.
+
+Missing, duplicate, unexpected or changed cells fail L0, including blank cells. A failed L0 prevents policy replay. Without the originals, or with matching Excel values but no independent inventory, L0 is reported as untested. A check cannot detect omissions outside the reviewed ranges. For CSV, reverse coverage is limited to recognised assay columns and sample IDs present in each recorded source. The [test certificates](conformance/README.md) let other readers check their CSV output.
 
 Conformance says the record is faithful and complete. It does not say the laboratory was accurate, and it does not make data JORC, NI 43-101 or SAMREC compliant.
 

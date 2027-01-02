@@ -293,7 +293,7 @@ def validate(
     folder: Path = typer.Argument(..., help="Folder with an assay evidence record."),
     sources: Optional[Path] = typer.Option(None, "--sources", help="Folder with the lab's original files, to prove every cell."),
 ) -> None:
-    """Check a record from any program against the specification. Exits with code 2 if a level fails."""
+    """Check a record. Exit 2 on failure or if requested source coverage cannot be verified."""
     from open_geochem_ml.reproduce import validate_record
 
     if not (folder / "manifest.json").exists():
@@ -311,7 +311,7 @@ def validate(
             console.print(f"   ... and {len(r.problems) - 5} more")
         for line in r.notes:
             console.print("   note:", line, markup=False, highlight=False)
-    if any(r.passed is False for r in levels):
+    if any(r.passed is False for r in levels) or (sources is not None and levels[0].passed is None):
         raise typer.Exit(code=2)
 
 
@@ -379,6 +379,7 @@ def transform(
 def model(
     features: Path = typer.Argument(..., help="GeoParquet file from `geochem-ml export`, with drill intervals."),
     target: str = typer.Option("Cu_ppm", "--target", help="Grade column to predict."),
+    target_method: Optional[str] = typer.Option(None, "--target-method", help="Restrict the target to one analytical method."),
     cutoff: float = typer.Option(..., "--cutoff", help="Ore cutoff in ppm, e.g. 5000 for 0.5%."),
     block: float = typer.Option(500.0, "--block", help="Block size in metres for the step-out split."),
     folds: int = typer.Option(5, "--folds", min=2, help="Cross-validation folds."),
@@ -394,12 +395,16 @@ def model(
     if absent:
         raise _fail(f"Columns not in {features.name}: {absent}")
     try:
-        res = evaluate_baseline(gdf, target, cutoff, folds=folds, block_m=block)
+        res = evaluate_baseline(gdf, target, cutoff, folds=folds, block_m=block, target_method=target_method)
     except ImportError as exc:
         raise _fail('This command needs scikit-learn: python -m pip install "open-geochem-ml[ml]"') from exc
     except ValueError as exc:
         raise _fail(str(exc)) from exc
     about = res.scores.attrs
+    if about.get("target_method"):
+        console.print(f"Target method: {about['target_method']}", markup=False)
+    else:
+        _warn("No target method column. Method comparability could not be checked.")
     console.print(f"{about['n_intervals']} intervals, {about['n_holes']} holes, {about['ore_share']:.1%} at or above {cutoff:g} ppm.")
     table = Table("Held out", "Predictor", "Average precision", "Range over repeats", "ROC AUC", "Ore found in top 10%")
     for r in res.scores.itertuples():

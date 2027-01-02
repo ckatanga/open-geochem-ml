@@ -31,7 +31,9 @@ Workbooks differ, so a small JSON file declares the layout: which sheet, rows, u
 geochem-ml ingest --db my.duckdb --assays lab.xlsx --layout my-layout.json
 ```
 
-See the [Zambian layouts](../examples/zambia/layouts) for four working examples. Nothing is guessed. A code such as `nd` is unreadable until the layout says what it means, and a column that is neither declared nor skipped is reported. Excel support needs `pip install -e ".[excel]"`.
+See the [Zambian layouts](../examples/zambia/layouts). The layout declares how to interpret codes such as `nd`. Excel support needs `pip install -e ".[excel]"`.
+
+For a full L0 check, keep a separately reviewed [workbook-scope.json](../examples/zambia/source/workbook-scope.json) in the directory passed to `--sources`. Copy the structure and enter the original file name, SHA-256, project, sheet names, inclusive Excel ranges, optional spacer rows and expected counts. Include blanks within the assay ranges. Use a dedicated folder for each set of sources. The ranges must cover exactly the cells expected in this record. A workbook without a checklist can be compared for changed values, but its completeness remains untested. With `--sources`, the CLI returns exit code 2 if L0 fails or cannot verify coverage.
 
 ## Lab results are permanent
 
@@ -75,15 +77,17 @@ Screens raise flags for a person to check. They never remove a value.
 |---|---|
 | `possible_lost_over_range` | The cell is blank, but another method reads higher than in any sample measured both ways |
 | `below_own_limit` | A "measured" value is under the limit its own batch reports, often half of it |
-| `possible_mill_contamination` | Cobalt beside 50 ppm tungsten or more, which a tungsten carbide bowl can cause |
+| `possible_mill_contamination` | Cobalt alongside at least 50 ppm tungsten. Check sample preparation and controls before attributing a cause |
 
 ## What the export writes
 
 | File | Contents |
 |---|---|
-| `features.parquet` | One row per sample. Each element has `Cu_ppm`, `Cu_ppm_qual` (`=`, `<` or `>`), `Cu_ppm_dl` and `Cu_ppm_qaqc` (`passed`, `failed` or `not_checked`). Drill intervals have `mid_elev_m` |
+| `features.parquet` | One row per sample. For copper, `Cu_ppm`, `Cu_ppm_qual`, `Cu_ppm_dl`, `Cu_ppm_qaqc`, `Cu_ppm_method`, `Cu_ppm_batch` and `Cu_ppm_result_ids`. Each element follows the same pattern. Drill intervals have `mid_elev_m` |
 | `features.decisions.csv` | The chosen lab result, method, batch, reason and `included_in_features` for every value, conflicts included |
 | `features.audit.json` | Coverage, methods used, QA/QC totals and warnings |
+
+If an element uses several methods, the export warns and the baseline model requires a choice. For example, use `geochem-ml model features.parquet --target Cu_ppm --cutoff 5000 --target-method ME-MS61` to include only selected results from that method. The filter applies before splitting the data or building neighbour features. Older files without a method column cannot be checked for mixing. Re-export them for a traceable comparison.
 
 Rows are sorted along a Hilbert curve with a bounding-box column, so readers can filter by area.
 

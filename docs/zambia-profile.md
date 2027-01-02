@@ -11,10 +11,10 @@ It says what a laboratory delivery should contain so that the result can be used
 | The original file, untouched | Every later step can be checked against it | No |
 | Method code and digestion for every column | Total and partial results look alike | Partly |
 | Lower **and upper** limit for every column | A missing upper limit hides lost high grades | Lower only |
-| `<` and `>` beside the number | A blank is not a limit | One likely loss |
+| `<` and `>` beside the number | Preserve the direction of a limit | One unexplained Cu blank, no confirmed over-range result |
 | The meaning of every code, in the file | `nd` has opposite meanings in use | Slag table, yes |
 | Standards, blanks and duplicates, with certified values | Nothing else shows the numbers are right | No |
-| Crushing and grinding equipment, above all the bowl | Tungsten carbide can add cobalt | No |
+| Crushing and grinding equipment, including bowl material | Check possible preparation effects on tungsten and cobalt | No |
 | Batch or job number | Links a result to its controls | No |
 
 ## Names

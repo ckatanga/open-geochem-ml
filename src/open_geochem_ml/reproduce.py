@@ -76,7 +76,7 @@ def _in_scope(qc: pd.DataFrame, results: pd.DataFrame) -> pd.DataFrame:
 def validate_record(folder: Path, sources: Optional[Path] = None) -> list[LevelReport]:
     """Run every level. Decisions are only replayed on evidence that is itself sound."""
     levels = validate(folder, sources)
-    if all(r.passed for r in levels[1:]):
+    if levels[0].passed is not False and all(r.passed for r in levels[1:]):
         return [*levels, check_reproducible(folder)]
     return [*levels, LevelReport("L4 Reproduce", None, notes=["Not tested, because an earlier level failed."])]
 

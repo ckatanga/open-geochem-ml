@@ -18,6 +18,7 @@ from typing import Optional
 import pandas as pd
 from pydantic import ValidationError
 
+from open_geochem_ml.core.coverage import SCOPE_FILE, compare_workbook, read_scope
 from open_geochem_ml.core.lab_csv import parse_raw_value
 from open_geochem_ml.core.record import (
     MANIFEST,
@@ -29,7 +30,6 @@ from open_geochem_ml.core.record import (
 )
 from open_geochem_ml.core.results import ConcentrationUnit, ResultStatus
 from open_geochem_ml.core.units import convert_to_ppm, parse_header
-from open_geochem_ml.core.workbook import cell_text, open_sheet
 
 RESULT_SEPARATOR = "; "
 RECOMMENDED = ["lab_name", "digestion", "instrument", "near_total", "source_file"]
@@ -53,18 +53,6 @@ def _read_lines(path: Path) -> tuple[list[str], dict[int, dict]]:
     for row in reader:
         cells[reader.line_num] = row
     return list(reader.fieldnames or []), cells
-
-
-def _compare_workbook(path: Path, part: pd.DataFrame) -> list[str]:
-    problems, sheets = [], {}
-    for row in part.itertuples():
-        sheet, _, column = row.source_column.rpartition("!")
-        if sheet not in sheets:
-            sheets[sheet] = open_sheet(path, sheet)
-        text = cell_text(sheets[sheet][f"{column}{row.source_row}"].value)
-        if text != row.raw_value:
-            problems.append(f"{path.name} {row.source_column}{row.source_row}: file has '{text}', record has '{row.raw_value}'")
-    return problems
 
 
 def _report(level: str, problems: list[str], notes: Optional[list[str]] = None) -> LevelReport:
@@ -156,29 +144,54 @@ def check_lineage(tables: dict[str, pd.DataFrame]) -> LevelReport:
     return _report("L3 Lineage", problems)
 
 
-def check_preserved(tables: dict[str, pd.DataFrame], sources: Optional[Path]) -> LevelReport:
+def check_preserved(tables: dict[str, pd.DataFrame], sources: Optional[Path], project: Optional[str] = None) -> LevelReport:
     """Compare the record with the lab's own files, in both directions."""
     results = tables["results"]
     if sources is None:
         return LevelReport("L0 Preserve", None, notes=["Not tested. Give the folder that holds the original lab files."])
-    unknown = int(results["source_file"].isna().sum())
-    problems = [f"{unknown} result(s) do not say which file they came from"] if unknown else []
-    notes = []
-    for (name, digest), part in results.dropna(subset=["source_file"]).groupby(["source_file", "source_sha256"]):
+    try:
+        scopes = read_scope(sources, project)
+    except (OSError, ValueError) as exc:
+        return _report("L0 Preserve", [f"{SCOPE_FILE}: {exc}"])
+    problems, notes, incomplete = [], [], False
+    fields = ["source_file", "source_sha256", "source_column", "source_row"]
+    refs = results.reindex(columns=fields).replace("", None)
+    missing = refs.isna().any(axis=1)
+    if missing.any():
+        problems.append(f"{missing.sum()} result(s) lack a file, hash, column or row")
+    parts = dict(iter(results[~missing].groupby("source_file")))
+    if not parts and not scopes:
+        problems.append("No source cells to compare")
+    # Iterate the independent inventory too, even if ingestion lost a whole workbook.
+    for name in sorted(parts.keys() | scopes.keys()):
+        part = parts.get(name, results.iloc[:0])
+        scope = scopes.get(name)
         path = sources / Path(name).name
         if not path.is_file():
             problems.append(f"{name} was not found")
             continue
-        if sha256(path) != digest:
+        digest = sha256(path)
+        if (scope and scope.sha256 != digest) or (len(part) and not part["source_sha256"].eq(digest).all()):
             problems.append(f"{name} is not the file that was loaded: its hash differs")
             continue
         if path.suffix.lower() == ".xlsx":
-            problems += _compare_workbook(path, part)
-            notes.append(f"{name}: every recorded cell was compared. Cells outside the declared layout are not listed here.")
+            try:
+                issues = compare_workbook(path, part, scope)
+            except (ValueError, OSError) as exc:
+                problems.append(f"{name}: {exc}")
+                continue
+            problems += issues
+            if scope is None:
+                incomplete = True
+                notes.append(f"{name}: compared recorded values only. Supply {SCOPE_FILE} to verify completeness.")
+            elif not issues:
+                notes.append(f"{name}: verified all {len(part)} expected cells exactly once.")
             continue
         headers, cells = _read_lines(path)
         held = set()
         for row in part.itertuples():
+            if (row.source_row, row.source_column) in held:
+                problems.append(f"{name} line {row.source_row}, {row.source_column}: duplicate cell")
             held.add((row.source_row, row.source_column))
             text = cells.get(row.source_row, {}).get(row.source_column)
             if text is None or text.strip() != row.raw_value:
@@ -195,6 +208,8 @@ def check_preserved(tables: dict[str, pd.DataFrame], sources: Optional[Path]) ->
         other = [c for c in headers if c not in columns and c not in set(part["source_column"])]
         if len(other) > 1:  # one of them is the sample ID
             notes.append(f"{name}: columns not read as assays: {other}")
+    if incomplete and not problems:
+        return LevelReport("L0 Preserve", None, notes=notes)
     return _report("L0 Preserve", problems, notes)
 
 
@@ -205,4 +220,4 @@ def validate(folder: Path, sources: Optional[Path] = None) -> list[LevelReport]:
     if not structure.passed:
         skipped = [LevelReport(x, None, notes=["Not tested, because L1 failed."]) for x in ("L0 Preserve", "L2 Meaning", "L3 Lineage")]
         return [skipped[0], structure, *skipped[1:]]
-    return [check_preserved(tables, sources), structure, check_meaning(tables), check_lineage(tables)]
+    return [check_preserved(tables, sources, manifest.get("project")), structure, check_meaning(tables), check_lineage(tables)]

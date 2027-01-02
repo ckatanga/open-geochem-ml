@@ -1,11 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Verify Excel cell coverage against independent, hash-pinned ranges, including blanks and missing sheets.
+- Carry analytical methods, batches and result IDs into GeoParquet. Require a single target method for the baseline model when the field is present.
+- Separate Kafue copper selections by method, classify river sediment explicitly and leave the unspecified slag instrument unknown.
+- Remove the inferred Mufulira laboratory grade and qualify the cobalt interpretation.
+
 ## 0.7.0
 
 Tested on [Zambian data](docs/zambia-results.md), with a [draft Zambia profile](docs/zambia-profile.md).
 
 - Excel workbooks, through a declared layout that states units, limits, methods and the meaning of each code. `--layout`.
-- Screens for lost over-range results, values under their own limit, and cobalt from tungsten carbide bowls.
+- Screens flag unexplained blanks, values under their own limit and cobalt associated with elevated tungsten for review.
 - A portable XRF can no longer overrule a laboratory result. Its noise was discarding good `<` results.
 - Leach steps are separate quantities, such as `Cu_F1`.
 - `process` samples (slag, tailings, concentrate) need no coordinates. A method may leave `is_near_total` empty.
