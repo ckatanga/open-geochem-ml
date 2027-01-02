@@ -23,7 +23,7 @@ def save_record(
     licence: str = "All rights reserved", confidentiality: str = "private", allow_unranked: bool = False,
 ) -> Path:
     """Everything in scope goes in: controls, lab codes, unreadable cells and superseded results."""
-    decided = store.decide(project_id, policy, allow_unranked=allow_unranked)
+    decided = store.decide(project_id, policy, allow_unranked=allow_unranked, allow_empty=True)
     everyone = store._table("samples")
     everyone = everyone[everyone["project_id"] == project_id] if project_id else everyone
     role = dict(zip(everyone["sample_id"], everyone["sample_type"].map(ROLES).fillna(SampleRole.ROUTINE.value)))
@@ -32,6 +32,8 @@ def save_record(
         unmeasured = unmeasured[unmeasured["sample_id"].isin(role)]
     measured = to_ppm(decided.evidence).assign(status="reported")
     cells = pd.concat([measured, unmeasured], ignore_index=True)
+    if cells.empty:
+        raise ValueError("No source observations for this record")
     methods = store._table("methods")
     about = methods.set_index("method_code")
 
@@ -40,7 +42,7 @@ def save_record(
 
     results = pd.DataFrame({
         "result_id": cells["assay_id"], "sample_id": cells["sample_id"],
-        "sample_role": cells["sample_id"].map(role).fillna(SampleRole.UNKNOWN.value),
+        "sample_role": cells["sample_id"].map(role).astype(object).fillna(SampleRole.UNKNOWN.value),
         "batch_id": cells["batch_id"], "analyte": cells["element"], "method_code": cells["method_code"],
         "repeat_no": cells["repeat_no"].astype("Int64"), "raw_value": cells["raw_value"], "raw_unit": cells["raw_unit"],
         "status": cells["status"], "qualifier": cells["qualifier"], "value_ppm": cells["value_ppm"].astype(float),
@@ -62,10 +64,15 @@ def save_record(
         "results": results, "samples": everyone, "batch_links": links, "decisions": decided.judged,
         "states": states, "flags": decided.flags, "qc": _in_scope(decided.qaqc, results), **{t: store._table(t) for t in RULE_TABLES},
     }
+    links = store._table("als_rows")
+    if project_id:
+        links = links[links.sample_id.isin(role)]
+    if len(links):
+        tables["als_rows"] = links
     return write_record(folder, tables, {
         "generator": f"open-geochem-ml {__version__}", "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "project": project_id, "licence": licence, "confidentiality": confidentiality,
-        "allow_unranked": allow_unranked, "policy": policy.record(),
+        "allow_unranked": allow_unranked, "policy": policy.record(), "identity_rule": "submission-v1",
     })
 
 
@@ -104,7 +111,9 @@ def check_reproducible(folder: Path) -> LevelReport:
             *((t, tables[t]) for t in ("samples", "batch_links", *RULE_TABLES)),
         ):
             store.insert_table(name, frame)
-        again = store.decide(manifest.get("project"), policy, allow_unranked=bool(manifest.get("allow_unranked")))
+        if "als_rows" in tables:
+            store.insert_table("als_rows", tables["als_rows"])
+        again = store.decide(manifest.get("project"), policy, allow_unranked=bool(manifest.get("allow_unranked")), allow_empty=True)
     keys = ["sample_id", "element"]
     problems = []
     for what, old, new, by in (

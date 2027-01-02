@@ -13,6 +13,7 @@ from rich.table import Table
 
 from open_geochem_ml.apps.compositional import centered_log_ratio, impute_censored
 from open_geochem_ml.apps.desurvey import Survey
+from open_geochem_ml.core.als import read_als_csv
 from open_geochem_ml.core.lab_csv import parse_lab_csv
 from open_geochem_ml.core.methods import AnalyticalMethod
 from open_geochem_ml.core.samples import Sample
@@ -88,8 +89,11 @@ def ingest(
     blanks_csv: Optional[Path] = typer.Option(None, "--blank-limits", help="Highest acceptable blank values CSV, in ppm."),
     surveys_csv: Optional[Path] = typer.Option(None, "--surveys", help="Downhole surveys CSV: hole_id, depth_m, azimuth_deg, dip_deg (negative down)."),
     assays_csv: Optional[Path] = typer.Option(None, "--assays", help="Wide-format lab assay CSV."),
-    batch_id: Optional[str] = typer.Option(None, "--batch-id", help="Lab batch. Required with --assays."),
-    method_code: Optional[str] = typer.Option(None, "--method", help="Method code. Required with --assays."),
+    batch_id: Optional[str] = typer.Option(None, "--batch-id", help="Lab job. Required for a flat CSV or an ALS file without a job header."),
+    method_code: Optional[str] = typer.Option(None, "--method", help="Method code. Required for a flat CSV."),
+    als: bool = typer.Option(False, "--als", help="Read an ALS method / SAMPLE / DESCRIPTION export."),
+    als_links: Optional[Path] = typer.Option(None, "--als-links", help="Reviewed source row to sample mapping for this job."),
+    write_links: Optional[Path] = typer.Option(None, "--write-links", help="Write a blank ALS link template and exit without loading."),
     layout_file: Optional[Path] = typer.Option(None, "--layout", help="JSON layout for an Excel workbook. It names the batch and methods."),
     supersedes: Optional[str] = typer.Option(None, "--supersedes", help="Batch that this corrected certificate replaces. Both are kept."),
     sample_id_col: str = typer.Option("SampleID", "--sample-id-col", help="Sample ID column in the assay CSV."),
@@ -102,8 +106,22 @@ def ingest(
         raise _fail("--supersedes needs --assays.")
     if layout_file and (not assays_csv or batch_id or method_code):
         raise _fail("--layout needs --assays, and names the batch and methods itself.")
-    if assays_csv and not layout_file and not (batch_id and method_code):
+    if (als_links or write_links) and not als:
+        raise _fail("--als-links and --write-links require --als.")
+    if als and (not assays_csv or layout_file or method_code or supersedes or not normalize_ppm or sample_id_col != "SampleID"):
+        raise _fail("--als reads the original --assays file with methods, labels and units from the header.")
+    if write_links and (als_links or any((samples_csv, methods_csv, crms_csv, blanks_csv, surveys_csv))):
+        raise _fail("--write-links only prepares a template. Review and import in a separate step.")
+    if assays_csv and not (layout_file or als) and not (batch_id and method_code):
         raise _fail("--assays needs --batch-id and --method, so results cannot overwrite another batch.")
+
+    if write_links and assays_csv:
+        try:
+            read_als_csv(assays_csv, batch_id).write_template(write_links)
+        except (ValueError, OSError) as exc:
+            raise _fail(str(exc)) from exc
+        console.print(f"Review the ALS source rows in {write_links}. No database changes made.")
+        return
 
     with _open(db, must_exist=False) as store:
         try:
@@ -120,11 +138,22 @@ def ingest(
                     _show_errors(errors, "row(s)")
 
             if assays_csv:
-                if layout_file:
-                    res = read_workbook(assays_csv, Layout.from_file(layout_file))
+                if als:
+                    res = read_als_csv(assays_csv, batch_id, als_links)
+                    saved = store.add_als(res)
+                    pending = store.con.execute(
+                        "SELECT count(*) FROM als_rows WHERE source_sha256 = ? AND relation = 'unlinked'",
+                        [res.links[0]["source_sha256"]],
+                    ).fetchone()[0]
+                    console.print(f"ALS job {res.links[0]['batch_id']}: {len(res.links)} rows, {pending} unlinked.")
+                    if pending:
+                        _warn("Unlinked submissions remain in the record and are excluded from model features.")
                 else:
-                    res = parse_lab_csv(assays_csv, batch_id, method_code, sample_id_col, normalize_ppm)
-                saved = store.add_assays(res.records, res.unmeasured, supersedes)
+                    if layout_file:
+                        res = read_workbook(assays_csv, Layout.from_file(layout_file))
+                    else:
+                        res = parse_lab_csv(assays_csv, batch_id, method_code, sample_id_col, normalize_ppm)
+                    saved = store.add_assays(res.records, res.unmeasured, supersedes)
                 _report("Assays", saved)
                 console.print(f"  {res.skipped_missing} missing, {res.repeats} repeat result(s) kept separately.")
                 if supersedes:

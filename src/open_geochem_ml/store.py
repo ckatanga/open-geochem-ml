@@ -10,6 +10,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from open_geochem_ml.apps.desurvey import Survey, place_intervals
+from open_geochem_ml.core.als import PREFIX, ALSImport, source_id, verify_links
 from open_geochem_ml.core.methods import AnalyticalMethod, InstrumentType
 from open_geochem_ml.core.results import AssayRaw, Unmeasured
 from open_geochem_ml.core.samples import QC_SAMPLE_TYPES, Sample
@@ -62,6 +63,12 @@ SCHEMA_SQL = """
         method_code VARCHAR NOT NULL, element VARCHAR NOT NULL,
         raw_value VARCHAR NOT NULL, raw_unit VARCHAR NOT NULL, status VARCHAR NOT NULL, code_meaning VARCHAR,
         source_file VARCHAR, source_sha256 VARCHAR, source_row INTEGER, source_column VARCHAR
+    );
+    CREATE TABLE IF NOT EXISTS als_rows (
+        batch_id VARCHAR NOT NULL, kind VARCHAR NOT NULL, source_file VARCHAR NOT NULL,
+        source_sha256 VARCHAR NOT NULL, source_row INTEGER NOT NULL, source_label VARCHAR NOT NULL,
+        sample_id VARCHAR NOT NULL, relation VARCHAR NOT NULL, reference VARCHAR NOT NULL,
+        PRIMARY KEY (batch_id, kind, source_row)
     );
     CREATE TABLE IF NOT EXISTS batch_links (
         batch_id VARCHAR NOT NULL, supersedes VARCHAR NOT NULL, PRIMARY KEY (batch_id, supersedes)
@@ -199,6 +206,8 @@ class GeochemStore:
     def upsert_samples(self, samples: Iterable[Sample]) -> UpsertResult:
         """Sample IDs are unique across the database, so an ID cannot move to another project."""
         samples = list(samples)
+        if any(s.sample_id.startswith(PREFIX) for s in samples):
+            raise ValueError("ALS: identifiers are reserved for unlinked submissions. Supply a reviewed field ID.")
         owner = dict(self.con.execute("SELECT sample_id, project_id FROM samples").fetchall())
         clash = [s.sample_id for s in samples if owner.get(s.sample_id, s.project_id) != s.project_id]
         if clash:
@@ -211,8 +220,63 @@ class GeochemStore:
     def upsert_surveys(self, surveys: Iterable[Survey]) -> UpsertResult:
         return self._upsert("surveys", surveys)
 
+    def add_als(self, report: ALSImport) -> UpsertResult:
+        """Commit a whole certificate and its identity review in one transaction."""
+        links = pd.DataFrame(report.links)
+        if links.empty:
+            raise ValueError("Missing ALS row inventory")
+        # Persist stable source identities. The review only changes the separate mapping.
+        keys = {r.source_row: source_id(r.batch_id, r.kind, r.source_row, r.source_label)
+                for r in links.itertuples()}
+        if len(keys) != len(links) or links.source_sha256.nunique() != 1 or links.batch_id.nunique() != 1:
+            raise ValueError("Supply a single ALS certificate with exactly one entry per source row")
+
+        def original(records):
+            for record in records:
+                key = keys.get(record.source_row)
+                if key is None or record.assay_id != f"{key}:{record.source_column}":
+                    raise ValueError("ALS cell does not match its source identity")
+                yield record.model_copy(update={"sample_id": key})
+
+        return self.add_assays(original(report.records), original(report.unmeasured), als_rows=links)
+
+    def _register_als(self, rows: pd.DataFrame, methods: set[str]) -> None:
+        saved = self._table("als_rows")
+        first = rows.iloc[0]
+        same = saved[(saved.batch_id == first.batch_id) & (saved.kind == first.kind)]
+        if len(same):
+            if set(rows.source_row) != set(same.source_row):
+                raise ValueError("ALS row inventory changed")
+            old = same.set_index("source_row").to_dict("index")
+            changes = []
+            for item in rows.to_dict("records"):
+                prior = old[item["source_row"]]
+                if any(prior[k] != item[k] for k in ("source_file", "source_sha256", "source_label")):
+                    raise ValueError("ALS certificate changed. Keep the original and review the new job.")
+                if item["relation"] == "unlinked":
+                    continue  # A plain re-import never undoes a review.
+                if prior["relation"] == "unlinked":
+                    changes.append(item)
+                elif any(prior[k] != item[k] for k in ("sample_id", "relation", "reference")):
+                    raise ValueError("Cannot replace a confirmed sample link")
+            if changes:
+                self._upsert_frame("als_rows", pd.DataFrame(changes), ("batch_id", "kind", "source_row"))
+                verify_links(self._table("als_rows"), self._table("samples"))
+            return
+        if first.source_sha256 in set(saved.source_sha256) or first.source_file in set(saved.source_file):
+            raise ValueError("ALS source already registered under another job or filename")
+        verify_links(pd.concat([saved, rows], ignore_index=True), self._table("samples"))
+        existing = dict(self.con.execute("SELECT method_code, lab_name FROM methods").fetchall())
+        for code in sorted(methods):
+            if code in existing and not existing[code].upper().startswith("ALS"):
+                raise ValueError(f"Method {code} already belongs to a different laboratory")
+            if code not in existing:
+                self.con.execute("INSERT INTO methods VALUES (?, 'ALS', 'not_stated', 'not_stated', 100, NULL)", [code])
+        self.insert_table("als_rows", rows)
+
     def add_assays(
-        self, assays: Iterable[AssayRaw], unmeasured: Iterable[Unmeasured] = (), supersedes: Optional[str] = None
+        self, assays: Iterable[AssayRaw], unmeasured: Iterable[Unmeasured] = (), supersedes: Optional[str] = None,
+        *, als_rows: Optional[pd.DataFrame] = None,
     ) -> UpsertResult:
         """
         Store lab results permanently. Loading the same results again changes nothing.
@@ -223,6 +287,8 @@ class GeochemStore:
         """
         frames = {"assays_raw": self._frame("assays_raw", assays), "unmeasured": self._frame("unmeasured", unmeasured)}
         for name, frame in frames.items():
+            if als_rows is None and frame["source_column"].astype(str).str.startswith(PREFIX).any():
+                raise ValueError("Use add_als() to keep the ALS row inventory with the certificate")
             if frame["assay_id"].duplicated().any():
                 raise ValueError(f"Duplicate keys in the data for '{name}': {frame.loc[frame['assay_id'].duplicated(), 'assay_id'].head(3).tolist()}")
         group, evidence = ["batch_id", "sample_id", "element", "method_code"], ["raw_value", "raw_unit"]
@@ -236,6 +302,9 @@ class GeochemStore:
                 raise ValueError(f"Batch '{supersedes}' is not in the database, so it cannot be superseded.")
             if supersedes in batches:
                 raise ValueError("A corrected certificate needs its own batch ID, different from the one it supersedes.")
+        registered = {r[0] for r in self.con.execute("SELECT DISTINCT batch_id FROM als_rows").fetchall()}
+        if als_rows is None and registered.intersection(batches):
+            raise ValueError("ALS job IDs cannot be reused for other sources")
         columns = ", ".join(group + evidence)
         stored = self.con.execute(
             f"SELECT {columns} FROM assays_raw WHERE batch_id IN (SELECT unnest($1)) "
@@ -248,6 +317,8 @@ class GeochemStore:
                 out.setdefault(tuple(key), []).append((value, unit))
             return {k: sorted(v) for k, v in out.items()}
 
+        if als_rows is not None and len(stored) and not registered.intersection(batches):
+            raise ValueError("This job is already in use by a different source")
         old, new = readings(stored), readings(incoming)
         changed = [k for k, v in new.items() if k in old and old[k] != v]
         if changed:
@@ -260,6 +331,8 @@ class GeochemStore:
         total = UpsertResult()
         self.con.execute("BEGIN")
         try:
+            if als_rows is not None:
+                self._register_als(als_rows, set(incoming.method_code))
             for name, frame in frames.items():
                 fresh = frame[[k not in old for k in frame[group].itertuples(index=False, name=None)]]
                 if len(fresh):
@@ -296,6 +369,14 @@ class GeochemStore:
 
     def _table(self, name: str) -> pd.DataFrame:
         """A whole table in a fixed order. A database may return rows in any order, and no verdict may depend on it."""
+        if name in ("assays_raw", "unmeasured"):
+            return self.con.execute(f"""
+                SELECT a.* REPLACE (coalesce(r.sample_id, a.sample_id) AS sample_id)
+                FROM {name} a LEFT JOIN als_rows r
+                ON a.source_sha256 = r.source_sha256 AND a.source_row = r.source_row
+                AND a.batch_id = r.batch_id AND starts_with(a.source_column, 'ALS:')
+                ORDER BY ALL
+            """).df()
         return self.con.execute(f"SELECT * FROM {name} ORDER BY ALL").df()
 
     def _superseded(self, assays: pd.DataFrame) -> pd.Series:
@@ -339,7 +420,7 @@ class GeochemStore:
 
     def decide(
         self, project_id: Optional[str] = None, policy: Policy = DEFAULT, *, exclude_below_dl: bool = False,
-        include_qc: bool = False, allow_unranked: bool = False,
+        include_qc: bool = False, allow_unranked: bool = False, allow_empty: bool = False,
     ) -> "Decided":
         """
         Apply a policy to the evidence. The evidence is read, never changed.
@@ -347,6 +428,7 @@ class GeochemStore:
         Returns the chosen values, the state of every lab result and the reasons for both.
         """
         warnings: list[str] = []
+        verify_links(self._table("als_rows"), self._table("samples"))
         qaqc = self.run_qaqc(policy)
 
         # A fixed order, so that two exports of the same database are identical.
@@ -375,6 +457,23 @@ class GeochemStore:
         if old:
             warnings.append(f"{old} result(s) were superseded by a corrected certificate. They stay in the record.")
         assays = assays[assays["sample_id"].isin(samples["sample_id"]) & ~superseded].copy()
+
+        # A flat CSV label recurring in other jobs is not evidence of a repeat.
+        # Explicit ALS links, declared workbook IDs and programmatic IDs have their own identity contract.
+        group = ["sample_id", "element", "method_code"]
+        plain = (
+            assays.source_file.notna() & ~assays.source_file.astype(str).str.lower().str.endswith(".xlsx")
+            & ~assays.source_column.astype(str).str.startswith(PREFIX)
+        )
+        if plain.any():
+            jobs = assays.groupby(group)["batch_id"].transform("nunique")
+            ambiguous = (jobs > 1) & plain.groupby([assays[k] for k in group]).transform("any")
+            if ambiguous.any():
+                ids = sorted(set(assays.loc[ambiguous, "sample_id"]))
+                hold = assays.sample_id.isin(ids)
+                states.loc[assays.index[hold]] = "identity_review"
+                warnings.append(f"Withheld {len(ids)} sample ID(s) recurring across CSV jobs. Verify identity before combining: {ids[:5]}")
+                assays = assays.loc[~hold].copy()
 
         methods = self._table("methods")
         status = batch_status(qaqc, policy)
@@ -446,10 +545,10 @@ class GeochemStore:
         if exclude_below_dl:
             mark(decisions[decisions["qualifier"] == "<"], "below_detection_excluded")
             decisions = decisions[decisions["qualifier"] != "<"]
-        if decisions.empty:
-            raise ValueError("Nothing to export: no assays match the selected samples and options.")
+        if decisions.empty and not allow_empty:
+            raise ValueError("Nothing to export: no assays match the selected samples and options. " + " ".join(warnings[:3]))
 
-        conflict_mask = decisions["reason"].str.contains("CONFLICT")
+        conflict_mask = decisions["reason"].astype(str).str.contains("CONFLICT")
         judged = decisions.assign(included_in_features=~conflict_mask if policy.conflicts == "exclude" else True)
         if conflict_mask.any():
             action = "excluded" if policy.conflicts == "exclude" else "retained for diagnostic review"
@@ -679,7 +778,9 @@ class GeochemStore:
             SELECT a.element, a.raw_value, a.raw_unit, a.numeric_value, a.unit, a.method_code,
                    m.rank_priority, a.batch_id, a.repeat_no
             FROM assays_raw a LEFT JOIN methods m USING (method_code)
-            WHERE a.sample_id = $1 AND ($2::VARCHAR IS NULL OR a.element = $2)
+            LEFT JOIN als_rows r ON a.source_sha256 = r.source_sha256 AND a.source_row = r.source_row
+                AND a.batch_id = r.batch_id AND starts_with(a.source_column, 'ALS:')
+            WHERE (a.sample_id = $1 OR r.sample_id = $1) AND ($2::VARCHAR IS NULL OR a.element = $2)
             ORDER BY a.element, m.rank_priority NULLS LAST, a.method_code, a.batch_id, a.repeat_no
             """,
             [sample_id, element],
