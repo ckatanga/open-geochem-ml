@@ -11,6 +11,7 @@ Needs scikit-learn: python -m pip install "open-geochem-ml[ml]".
 """
 
 from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -92,7 +93,7 @@ def _block_groups(table: pd.DataFrame, xyz: np.ndarray, block_m: float) -> np.nd
 
 def evaluate_baseline(
     table: pd.DataFrame, target: str, cutoff_ppm: float, folds: int = 5, block_m: float = 500.0,
-    n_boot: int = 200, seed: int = 0, repeats: int = 5,
+    n_boot: int = 200, seed: int = 0, repeats: int = 5, target_method: Optional[str] = None,
 ) -> BaselineResult:
     """
     Cross-validate under three splits of the same rows.
@@ -108,6 +109,23 @@ def evaluate_baseline(
     """
     from sklearn.metrics import average_precision_score, roc_auc_score
 
+    # Filter before constructing labels, folds or neighbours. Legacy files have no method field.
+    method_col = f"{target}_method"
+    if target_method is not None:
+        if method_col not in table:
+            raise ValueError(f"Cannot select a method without {method_col}. Re-export the features.")
+        table = table[table[method_col].eq(target_method)]
+        if table[target].dropna().empty:
+            raise ValueError(f"No {target} results for method {target_method}.")
+    if method_col in table:
+        methods = table.loc[table[target].notna(), method_col]
+        if methods.isna().any() or methods.eq("").any():
+            raise ValueError(f"Missing analytical method for a reported {target} value.")
+        if methods.nunique() > 1:
+            choices = ", ".join(sorted(methods.unique()))
+            raise ValueError(f"{target} mixes analytical methods ({choices}). Select one with --target-method.")
+        if len(methods):
+            target_method = methods.iloc[0]
     qual = table.get(f"{target}_qual", pd.Series("=", index=table.index))
     value = table[target]
     unclear = ((qual == ">") & (value < cutoff_ppm)) | ((qual == "<") & (value > cutoff_ppm))
@@ -169,6 +187,7 @@ def evaluate_baseline(
         gain[split] = {"rival": rival, "gain": ap["model"] - ap[rival], "low": float(low), "high": float(high)}
     table_out = pd.DataFrame(summary)
     table_out.attrs.update(
+        target_method=target_method,
         n_intervals=len(data), n_holes=len(hole_rows), n_blocks=int(pd.unique(blocks).size), ore_share=float(ore.mean())
     )
     return BaselineResult(table_out, predictions, gain)
