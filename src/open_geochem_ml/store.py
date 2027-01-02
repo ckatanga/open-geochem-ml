@@ -528,7 +528,7 @@ class GeochemStore:
         policy: Policy = DEFAULT,
     ) -> ExportResult:
         """
-        Write one row per sample with '<element>_ppm', its qualifier and its detection limit,
+        Write one row per sample with '<element>_ppm', qualifier, limit, QC, method, batch and result IDs,
         plus a decisions file that explains every chosen value and a JSON audit.
 
         failed_qaqc and conflicts change those two rules of the policy for this export only.
@@ -546,6 +546,13 @@ class GeochemStore:
             evidence.to_csv(path, index=False)
             raise ValueError(f"Nothing to export after excluding contradictory values; inspect {path.name}. Existing feature files were not changed.")
 
+        method_counts = decisions.groupby("element")["method_code"].nunique()
+        mixed = method_counts[method_counts > 1].index.tolist()
+        if mixed:
+            warnings.append(
+                f"Multiple analytical methods selected for {', '.join(mixed)}. "
+                "Use the *_ppm_method columns to separate methods before modelling."
+            )
         wide = self._widen(decisions)
         table = samples.set_index("sample_id").join(wide, how="inner").reset_index()
         no_assays = len(samples) - len(table)
@@ -647,13 +654,14 @@ class GeochemStore:
 
     @staticmethod
     def _widen(decisions: pd.DataFrame) -> pd.DataFrame:
-        parts = []
-        for source, suffix in (("value_ppm", "_ppm"), ("qualifier", "_ppm_qual"), ("dl_ppm", "_ppm_dl"), ("qaqc", "_ppm_qaqc")):
-            part = decisions.pivot(index="sample_id", columns="element", values=source)
-            parts.append(part.add_suffix(suffix))
-        wide = pd.concat(parts, axis=1)
-        elements = sorted(decisions["element"].unique())
-        return wide[[e + s for s in ("_ppm", "_ppm_qual", "_ppm_dl", "_ppm_qaqc") for e in elements]]
+        fields = {
+            "value_ppm": "_ppm", "qualifier": "_ppm_qual", "dl_ppm": "_ppm_dl", "qaqc": "_ppm_qaqc",
+            "method_code": "_ppm_method", "batch_id": "_ppm_batch", "result_ids": "_ppm_result_ids",
+        }
+        return pd.concat([
+            decisions.pivot(index="sample_id", columns="element", values=source).sort_index(axis=1).add_suffix(suffix)
+            for source, suffix in fields.items()
+        ], axis=1)
 
     @staticmethod
     def _validation_group(table: pd.DataFrame) -> pd.Series:
