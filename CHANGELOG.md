@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Import multi-row ALS final and QC CSVs with separate, reviewable sample links. Keep unlinked rows in the evidence record and out of model exports.
+- Withhold ambiguous flat CSV IDs when the same analyte and method recur across jobs. Add a reproducible check against five published files from Zambia.
 - Verify Excel cell coverage against independent, hash-pinned ranges, including blanks and missing sheets.
 - Carry analytical methods, batches and result IDs into GeoParquet. Require a single target method for the baseline model when the field is present.
 - Separate Kafue copper selections by method, classify river sediment explicitly and leave the unspecified slag instrument unknown.

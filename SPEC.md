@@ -12,6 +12,7 @@ A record is a folder of Parquet files and a `manifest.json`.
 |---|---|---|
 | `results` | One lab cell | Fact |
 | `samples` | One sample, including standards, blanks and duplicates | Fact |
+| `als_rows` | One source row and its reviewed or provisional identity. Required for ALS imports | Reference |
 | `batch_links` | A corrected batch and the batch it supersedes | Fact |
 | `decisions` | The value chosen for a sample and analyte, with the reason, the policy and the results used | Decision |
 | `states` | What became of one lab cell | Decision |
@@ -40,6 +41,12 @@ The manifest holds `spec`, `spec_version`, `licence`, `confidentiality`, the ful
 | `code_meaning` | When declared | What the file says a code such as `nd` means. A code that contains a number cannot be declared |
 | `source_file`, `source_sha256`, `source_row`, `source_column` | Recommended | The cell it came from. Required for L0 |
 
+## Sample identity
+
+The manifest records `identity_rule` as `submission-v1` for new exports. The [ALS reader](docs/als.md) preserves each printed label in `als_rows` alongside its source file, SHA-256, row, job, kind, sample key, relation and review reference. Each job, kind and row identifies one submission. Unlinked rows have a reserved `ALS:` key and unknown role. Only documented links to registered IDs make them eligible for selection or QA/QC. The evidence record can contain zero decisions. A project-specific record excludes unregistered rows.
+
+L0 compares the analytical cells and row labels in each recorded ALS file with the original. L3 checks the link inventory, roles and primary relationships. L4 reapplies the selection policy using the recorded identities. These checks cannot prove the underlying physical identity.
+
 ## States
 
 | State | Meaning |
@@ -53,7 +60,8 @@ The manifest holds `spec`, `spec_version`, `licence`, `confidentiality`, the ful
 | `superseded` | A corrected certificate reports it again |
 | `control` | A standard, blank or duplicate |
 | `no_value` | A blank cell, a lab code or unreadable text |
-| `no_sample_metadata` | Nobody described the sample |
+| `no_sample_metadata` | No registered sample, including an unlinked ALS row |
+| `identity_review` | The same sample ID, analyte and method recur across active batches involving a flat CSV. The sample is withheld pending review |
 
 ## Conformance
 
@@ -82,4 +90,4 @@ Conformance says the record is faithful and complete. It does not say the labora
 - A follow-up assay is linked to its parent by sample and analyte, not by an explicit field.
 - There is no field for sample preparation, including the grinding bowl, uncertainty, accreditation or a persistent sample ID such as IGSN.
 - The manifest is not signed. Hashes show that a file changed after the manifest was written, not who wrote it.
-- Only wide CSV files, and Excel workbooks with a declared layout, are read. Laboratory APIs and fixed-width SIF files need adapters.
+- Readers cover wide CSVs, the documented ALS CSV layout and Excel workbooks with a declared layout. Laboratory APIs and fixed-width SIF files need adapters.
