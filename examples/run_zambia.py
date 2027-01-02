@@ -17,7 +17,7 @@ import pandas as pd
 
 from open_geochem_ml.core.methods import AnalyticalMethod
 from open_geochem_ml.core.samples import Sample
-from open_geochem_ml.core.workbook import Layout, read_workbook
+from open_geochem_ml.core.workbook import Layout, open_sheet, read_workbook
 from open_geochem_ml.reproduce import save_record, validate_record
 from open_geochem_ml.store import GeochemStore
 
@@ -47,7 +47,7 @@ def describe(sample_ids: set[str]) -> list[Sample]:
             core, depth = sid.removeprefix("KAFUE-").rsplit("-", 1)
             top = int(depth) / 100
             out.append(Sample(
-                sample_id=sid, project_id="KAFUE", sample_type="drill_core", hole_id=f"KAFUE-{core}", from_m=top,
+                sample_id=sid, project_id="KAFUE", sample_type="stream_sediment", hole_id=f"KAFUE-{core}", from_m=top,
                 to_m=round(top + CORE_STEP_M, 2), latitude=sites.at[core, "latitude"], longitude=sites.at[core, "longitude"],
             ))
         else:
@@ -80,14 +80,32 @@ def pick(results: pd.DataFrame, analyte: str, method: str) -> pd.Series:
     return rows.groupby("sample_id")["value_ppm"].first()
 
 
-def missing_copper(results: pd.DataFrame) -> dict:
-    """Size the blank Mufulira result from the XRF, using the other copper-rich samples."""
-    icp, xrf = pick(results, "Cu", "BV-GROUP-2"), pick(results, "Cu", "XRF-RAW")
-    ratio = (xrf / icp[icp > 3000]).dropna()
-    low, mid, high = (xrf["KAFUE-MUF3-40"] / ratio.quantile(q) for q in (0.9, 0.5, 0.1))
+def copper_audit(out: Path, results: pd.DataFrame) -> dict:
+    """Split the selected values and compare the blank with both published XRF columns."""
+    cols = ["sample_id", "Cu_ppm", "Cu_ppm_qual", "Cu_ppm_method", "Cu_ppm_batch", "Cu_ppm_result_ids", "Cu_ppm_qaqc"]
+    chosen = pd.read_parquet(out / "kafue.parquet", columns=cols).sort_values("sample_id")
+    values = chosen.pop("Cu_ppm")
+    for method, column in (("BV-GROUP-2", "lab_Cu_ppm"), ("XRF-RAW", "raw_XRF_Cu_ppm")):
+        chosen[column] = values.where(chosen["Cu_ppm_method"] == method)
+    chosen.to_csv(out / "kafue_copper.csv", index=False)
+
+    sample = "KAFUE-MUF3-40"
+    copper = results[results["analyte"] == "Cu"]
+    lab = copper[copper["method_code"] == "BV-GROUP-2"].set_index("sample_id")
+    raw = copper[copper["method_code"] == "XRF-RAW"]
+    reading = raw.loc[raw["sample_id"] == sample, "value_ppm"].item()
+    # Source hashes pin the row and the raw/calibrated column pair in this workbook.
+    sheet = open_sheet(DATA / "source" / KAFUE, "Mag. Susc. and EDXRF data")
+    try:
+        calibrated = sheet["AK127"].value
+    finally:
+        sheet.parent.close()
     return {
-        "sample": "KAFUE-MUF3-40", "xrf_ppm": xrf["KAFUE-MUF3-40"], "highest_icp_ppm": icp.max(), "samples_used": len(ratio),
-        "estimate_ppm": round(mid, -2), "likely_range_ppm": [round(low, -2), round(high, -2)],
+        "sample": sample, "lab_status": lab.at[sample, "status"], "cause": "unknown",
+        "xrf_ppm": reading, "published_calibrated_xrf_ppm": calibrated,
+        "raw_xrf_rows": len(raw), "higher_raw_xrf_rows": int(raw["value_ppm"].gt(reading).sum()),
+        "paired_samples": len(set(raw["sample_id"]) & set(lab["value_ppm"].dropna().index)),
+        "selected_methods": chosen["Cu_ppm_method"].value_counts().to_dict(),
     }
 
 
@@ -97,7 +115,6 @@ def cobalt_check(results: pd.DataFrame) -> dict:
     steps = pd.concat([pick(results, f"Co_F{i}", f"SEQ-F{i}") for i in range(1, 5)], axis=1)
     both = bulk.index.intersection(steps.dropna().index)
     table = pd.DataFrame({"bulk_co": bulk[both], "leached_co": steps.loc[both].sum(axis=1).round(1), "w": tungsten[both]})
-    table["excess_per_w"] = ((table["bulk_co"] - table["leached_co"]) / table["w"]).round(3)
     return {"tungsten_min": tungsten.min(), "tungsten_median": tungsten.median(), "samples": len(tungsten), "pairs": table.reset_index().to_dict("records")}
 
 
@@ -111,23 +128,23 @@ def main() -> None:
     with GeochemStore(db) as store:
         loaded = load(store)
         save_record(store, out / "record", licence=LICENCE, confidentiality="public")
+        levels = validate_record(out / "record", DATA / "source")
+        if not all(r.passed for r in levels):
+            for r in levels:
+                for line in (r.problems + r.notes)[:5]:
+                    print(r.level, line)
+            raise SystemExit(1)
         for project in ("KAFUE", "SLAG"):
             store.export_ml_geoparquet(out / f"{project.lower()}.parquet", project)
-    levels = validate_record(out / "record", DATA / "source")
     results, flags = (pd.read_parquet(out / "record" / f"{t}.parquet") for t in ("results", "flags"))
     summary = {
         "loaded": loaded, "lab_cells": len(results), "conformance": {r.level: r.passed for r in levels},
         "flags": {k: int(v) for k, v in flags["flag"].value_counts().sort_index().items()},
-        "missing_copper": missing_copper(results), "cobalt": cobalt_check(results),
+        "missing_copper": copper_audit(out, results), "cobalt": cobalt_check(results),
         "slag_copper_max_ppm": float(results[results["sample_id"].str.startswith("SLAG") & (results["analyte"] == "Cu")]["value_ppm"].max()),
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2, default=float) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2, default=float))
-    for r in levels:
-        for line in r.problems[:5]:
-            print(r.level, line)
-    if not all(r.passed for r in levels):
-        raise SystemExit(1)
 
 
 if __name__ == "__main__":
