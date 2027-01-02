@@ -36,7 +36,7 @@ class ResultRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", use_enum_values=True)
 
     result_id: str = Field(min_length=1, description="Unique in the record. Decisions point to it.")
-    sample_id: str = Field(min_length=1, description="Sample identifier as the laboratory received it.")
+    sample_id: str = Field(min_length=1, description="Sample key in this record. For ALS, als_rows retains the printed label and any reviewed link.")
     sample_role: SampleRole = Field(description="What the sample is for.")
     batch_id: str = Field(min_length=1, description="Lab job or certificate number.")
     analyte: str = Field(min_length=1, description="Element, oxide or fraction. Acid-soluble copper is CuAS, never Cu.")

@@ -18,6 +18,7 @@ from typing import Optional
 import pandas as pd
 from pydantic import ValidationError
 
+from open_geochem_ml.core.als import FIELDS, PREFIX, compare_als, verify_links
 from open_geochem_ml.core.coverage import SCOPE_FILE, compare_workbook, read_scope
 from open_geochem_ml.core.lab_csv import parse_raw_value
 from open_geochem_ml.core.record import (
@@ -85,6 +86,12 @@ def check_structure(folder: Path, manifest: dict, tables: dict[str, pd.DataFrame
         empty = [c for c in RECOMMENDED if c not in tables["results"] or tables["results"][c].isna().any()]
         if empty:
             notes.append(f"Recommended fields with gaps: {empty}")
+    if "als_rows" in tables:
+        absent = set([*FIELDS, "source_file"]) - set(tables["als_rows"])
+        if absent:
+            problems.append(f"Missing ALS fields {sorted(absent)}")
+        elif tables["als_rows"].isna().any().any():
+            problems.append("Incomplete ALS rows")
     return _report("L1 Structure", problems, notes)
 
 
@@ -139,6 +146,17 @@ def check_lineage(tables: dict[str, pd.DataFrame]) -> LevelReport:
     for row in results[["sample_id", "sample_role"]].drop_duplicates().itertuples():
         if (row.sample_id in known) == (row.sample_role == "unknown"):
             problems.append(f"sample {row.sample_id} has role '{row.sample_role}' but {'is' if row.sample_id in known else 'is not'} described")
+    als = results[results.get("source_column", pd.Series("", index=results.index)).astype(str).str.startswith(PREFIX)]
+    if len(als) or "als_rows" in tables:
+        links = tables.get("als_rows", pd.DataFrame())
+        columns = ["source_file", "source_sha256", "source_row", "batch_id", "sample_id"]
+        if links.empty or set(links[columns].itertuples(index=False, name=None)) != set(als[columns].itertuples(index=False, name=None)):
+            problems.append("ALS row inventory and result identities differ")
+        else:
+            try:
+                verify_links(links, samples)
+            except ValueError as exc:
+                problems.append(str(exc))
     parents = samples["parent_sample_id"].dropna()
     problems += [f"duplicate points at a sample that is not described: {x}" for x in sorted(set(parents) - known)]
     return _report("L3 Lineage", problems)
@@ -160,10 +178,11 @@ def check_preserved(tables: dict[str, pd.DataFrame], sources: Optional[Path], pr
     if missing.any():
         problems.append(f"{missing.sum()} result(s) lack a file, hash, column or row")
     parts = dict(iter(results[~missing].groupby("source_file")))
+    inventories = dict(iter(tables["als_rows"].groupby("source_file"))) if "als_rows" in tables else {}
     if not parts and not scopes:
         problems.append("No source cells to compare")
     # Iterate the independent inventory too, even if ingestion lost a whole workbook.
-    for name in sorted(parts.keys() | scopes.keys()):
+    for name in sorted(parts.keys() | scopes.keys() | inventories.keys()):
         part = parts.get(name, results.iloc[:0])
         scope = scopes.get(name)
         path = sources / Path(name).name
@@ -173,6 +192,16 @@ def check_preserved(tables: dict[str, pd.DataFrame], sources: Optional[Path], pr
         digest = sha256(path)
         if (scope and scope.sha256 != digest) or (len(part) and not part["source_sha256"].eq(digest).all()):
             problems.append(f"{name} is not the file that was loaded: its hash differs")
+            continue
+        if name in inventories or part.source_column.astype(str).str.startswith(PREFIX).any():
+            try:
+                issues = compare_als(path, part, inventories.get(name, pd.DataFrame()), project is not None)
+            except (OSError, ValueError) as exc:
+                problems.append(f"{name}: {exc}")
+                continue
+            problems += issues
+            if not issues:
+                notes.append(f"{name}: checked {len(part)} analytical cells and their submission links.")
             continue
         if path.suffix.lower() == ".xlsx":
             try:
